@@ -372,6 +372,24 @@ MSBuild_Logs/
 # AWS SAM Build and Temporary Artifacts folder
 .aws-sam
 
+# Backend - Python dependencies
+backend/models/
+backend/__pycache__/
+backend/*.pyc
+backend/.env
+
+# Hardhat files
+node_modules/
+cache/
+artifacts/
+coverage/
+coverage.json
+typechain/
+typechain-types/
+
+# Hardhat Ignition default folder for deployments against a local node
+ignition/deployments/chain-31337/
+
 # NVidia Nsight GPU debugger configuration file
 *.nvuser
 

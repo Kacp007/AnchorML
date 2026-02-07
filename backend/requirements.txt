@@ -1,0 +1,10 @@
+# AI Audit Backend - Python Dependencies
+
+# HTTP library for downloading models
+requests>=2.31.0
+
+# Web3 library for Ethereum interaction (optional, for future blockchain integration)
+web3>=6.0.0
+
+# Additional utilities
+python-dotenv>=1.0.0
