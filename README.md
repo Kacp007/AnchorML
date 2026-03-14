@@ -1,220 +1,196 @@
-# AI-Audit
+# AI Audit System
 
-A blockchain-based system for auditing and verifying AI models. This project provides a skeleton for registering AI models on the blockchain, computing their cryptographic hashes, and storing audit records in a transparent and immutable manner.
+A blockchain-backed platform for registering AI models, recording AI inference results, and verifying their integrity. Every model registration and every AI query/response pair is hashed and stored on Ethereum (local Hardhat node) so it can be independently verified at any time.
+
+## Architecture
+
+```
+┌──────────────────────────────────────────────────────┐
+│                  Streamlit Frontend                   │
+│  Dashboard · Train · Inference · Verify · Benchmarks │
+└──────────────┬───────────────────────┬───────────────┘
+               │                       │
+┌──────────────▼───────────────────────▼───────────────┐
+│                   Python Backend                      │
+│  Trainer (HF / sklearn)  ·  InferenceService          │
+│  BlockchainService (Web3.py)  ·  Benchmark            │
+│  HashCalculator  ·  CLI (click)                       │
+└──────────────┬───────────────────────────────────────┘
+               │  JSON-RPC
+┌──────────────▼───────────────────────────────────────┐
+│              Ethereum (Hardhat Local)                  │
+│  AIModelRegistry · ModelAudit · InferenceStore        │
+└──────────────────────────────────────────────────────┘
+```
 
 ## Project Structure
 
 ```
-AI-Audit/
-├── contracts/              # Solidity smart contracts
-│   ├── AIModelRegistry.sol # Main contract for registering AI models
-│   └── ModelAudit.sol      # Contract for storing audit records
-├── backend/                # Python backend
-│   ├── model_handler.py    # Download and manage AI models
-│   ├── hash_calculator.py  # Compute model hashes (SHA256)
-│   ├── blockchain_adapter.py # Prepare data for blockchain
-│   ├── main.py            # Demo entry point
-│   └── requirements.txt    # Python dependencies
-├── scripts/                # Deployment scripts
-│   └── deploy.js          # Deploy contracts to blockchain
-├── hardhat.config.js      # Hardhat configuration
-└── package.json           # Node.js dependencies
+AI-Audit-repo/
+├── contracts/
+│   ├── AIModelRegistry.sol   # Register models with training provenance
+│   ├── ModelAudit.sol         # Store audit records
+│   └── InferenceStore.sol     # Store inference I/O hashes
+├── backend/
+│   ├── config.py              # .env-based configuration
+│   ├── hash_calculator.py     # SHA-256 / MD5 hashing
+│   ├── model_handler.py       # Download and manage model files
+│   ├── blockchain_service.py  # Web3.py contract interactions
+│   ├── trainer.py             # HuggingFace + scikit-learn training
+│   ├── inference_service.py   # AI inference (HF / OpenAI)
+│   ├── benchmark.py           # Performance benchmarks
+│   ├── cli.py                 # Click-based CLI
+│   └── requirements.txt       # Python dependencies
+├── frontend/
+│   ├── app.py                 # Streamlit main entry
+│   └── pages/
+│       ├── 1_Dashboard.py
+│       ├── 2_Train_Model.py
+│       ├── 3_Inference.py
+│       ├── 4_Verify.py
+│       └── 5_Benchmarks.py
+├── scripts/
+│   └── deploy.js              # Deploy all 3 contracts
+├── test/
+│   └── AIAudit.test.js        # Hardhat tests (21 tests)
+├── .env.example               # Environment template
+├── hardhat.config.js
+└── package.json
 ```
 
-## Features
+## Prerequisites
 
-### Smart Contracts (Solidity)
+- Node.js v22.12.0 (LTS) or newer
+- Python 3.9+
+- npm
 
-#### AIModelRegistry
-- Register AI models with metadata (name, version, type, description)
-- Store SHA256 hash of model files for verification
-- Track model ownership and timestamp
-- Deactivate/update models (owner only)
-- Query models by owner or ID
-- Verify model integrity by hash
+## Quick Start
 
-#### ModelAudit
-- Record audit results for AI models
-- Support multiple audit types (bias, performance, security, etc.)
-- Store audit scores (0-100) and pass/fail status
-- Track auditor identity and timestamp
-- Calculate average audit scores
-- Query audits by model or auditor
-
-### Python Backend
-
-#### ModelHandler
-- Download models from URLs
-- Save and load models from disk
-- List available models
-- Check model existence
-
-#### HashCalculator
-- Compute SHA256 hashes of model files
-- Compute MD5 hashes (optional)
-- Verify hash integrity
-- Convert hashes to bytes32 format for Solidity
-- Hash data from bytes or files
-
-#### BlockchainAdapter
-- Prepare model data for blockchain registration
-- Prepare audit data for blockchain storage
-- Validate data before sending to blockchain
-- Format transaction parameters
-- Handle timestamp and metadata
-
-## Installation
-
-### Prerequisites
-- Node.js (v16 or higher)
-- Python (v3.8 or higher)
-- npm or yarn
-
-### Setup Smart Contracts
+### 1. Install dependencies
 
 ```bash
-# Install Node.js dependencies
+# Node (smart contracts)
 npm install
 
-# Compile smart contracts
-npx hardhat compile
-```
-
-### Setup Python Backend
-
-```bash
-# Navigate to backend directory
+# Python (backend + frontend)
 cd backend
-
-# Install Python dependencies
 pip install -r requirements.txt
+cd ..
 ```
 
-## Usage
-
-### 1. Run Python Backend Demo
+### 2. Compile & test contracts
 
 ```bash
-cd backend
-python main.py
+npx hardhat compile
+npx hardhat test
 ```
 
-This will demonstrate:
-- Creating a sample model
-- Computing its SHA256 hash
-- Preparing data for blockchain registration
-- Preparing audit data
-- Validating all data before blockchain submission
-
-### 2. Deploy Smart Contracts
+### 3. Start local blockchain & deploy
 
 ```bash
-# Start local Hardhat network (in one terminal)
+# Terminal 1: start Hardhat node
 npx hardhat node
 
-# Deploy contracts (in another terminal)
+# Terminal 2: deploy contracts
 npx hardhat run scripts/deploy.js --network localhost
 ```
 
-### 3. Interact with Contracts
+The deploy script writes contract addresses to `deployed_addresses.json`, which the backend reads automatically.
 
-After deployment, you can interact with the contracts using:
-- Hardhat console
-- Web3.py (Python)
-- Ethers.js (JavaScript)
-- Any Ethereum wallet or dApp
+### 4. Run the frontend
 
-## Example Workflow
+```bash
+streamlit run frontend/app.py
+```
 
-1. **Register a Model**
-   ```python
-   # In Python backend
-   from model_handler import ModelHandler
-   from hash_calculator import HashCalculator
-   from blockchain_adapter import BlockchainAdapter
-   
-   # Load and hash model
-   handler = ModelHandler()
-   model_path = handler.get_model_path("my_model.h5")
-   model_hash = HashCalculator.compute_sha256(model_path)
-   
-   # Prepare for blockchain
-   adapter = BlockchainAdapter()
-   data = adapter.prepare_model_data(
-       model_name="ImageClassifier",
-       model_version="2.0.0",
-       model_hash=model_hash,
-       model_type="CNN",
-       description="ResNet50 for image classification"
-   )
-   
-   # Send to blockchain (via web3.py or similar)
-   # tx = contract.registerModel(*adapter.format_transaction_params(data))
-   ```
+### 5. Or use the CLI
 
-2. **Record an Audit**
-   ```python
-   # Prepare audit data
-   audit_data = adapter.prepare_audit_data(
-       model_id=1,
-       audit_type="bias",
-       result="No significant bias detected",
-       score=92,
-       report_hash="0x...",
-       is_passed=True
-   )
-   
-   # Send to blockchain
-   # tx = audit_contract.recordAudit(*adapter.format_transaction_params(audit_data))
-   ```
+```bash
+cd backend
 
-3. **Verify a Model**
-   ```python
-   # Verify hash matches registered model
-   is_valid = HashCalculator.verify_hash(model_path, expected_hash)
-   
-   # Or check on blockchain
-   # is_valid = contract.verifyModelHash(model_id, hash)
-   ```
+# Train a model and register on-chain
+python cli.py train --backend sklearn --dataset imdb --max-samples 2000
 
-## Smart Contract API
+# Run AI inference and store on blockchain
+python cli.py infer -q "Can I get a loan?"
+
+# Verify an inference record
+python cli.py verify --record-id 1 -i "Can I get a loan?" -o "The AI response text"
+
+# List registered models
+python cli.py list-models
+
+# List inference records
+python cli.py list-records
+
+# Run performance benchmarks
+python cli.py benchmark -n 20 -o results.json
+```
+
+## Demo Scenario
+
+1. User types a question in the Inference page, e.g. *"Czy mogę dostać kredyt?"*
+2. The backend sends the query to a Hugging Face model (or OpenAI)
+3. Both query and response are hashed with SHA-256
+4. A transaction is sent to `InferenceStore.storeRecord()` with the model ID, input hash, and output hash
+5. The user receives a **Record ID** they can use later to verify the response was not tampered with
+6. On the Verify page, the user pastes the original query and answer; the system recalculates hashes and compares them against the blockchain record
+
+## What Is Stored On-Chain
+
+| Element | Stored Value | Purpose |
+|---------|-------------|---------|
+| Dataset | SHA-256 hash | Prove which data the model was trained on |
+| Training params | JSON string + hash | Reproducibility |
+| Model | SHA-256 hash of weights file | Identity verification |
+| Evaluation | Accuracy (scaled x100) | Transparency |
+| Author | Wallet address | Provenance |
+| Timestamp | Block timestamp | Audit trail |
+| Inference I/O | SHA-256 of query + SHA-256 of response | Tamper detection |
+
+## Smart Contracts
 
 ### AIModelRegistry
 
-- `registerModel(name, version, hash, type, description)` - Register a new model
-- `getModel(modelId)` - Get model details
-- `deactivateModel(modelId)` - Deactivate a model (owner only)
-- `updateModelDescription(modelId, description)` - Update description (owner only)
-- `getModelsByOwner(address)` - Get all models by owner
-- `verifyModelHash(modelId, hash)` - Verify model hash
+- `registerModel(name, version, modelHash, datasetHash, trainingParams, accuracy, ipfsCid, modelType, description)`
+- `getModel(modelId)` / `getModelsByOwner(address)` / `verifyModelHash(modelId, hash)`
+- `deactivateModel(modelId)` / `updateModelDescription(modelId, desc)`
 
 ### ModelAudit
 
-- `recordAudit(modelId, type, result, score, reportHash, isPassed)` - Record an audit
-- `getAudit(auditId)` - Get audit details
-- `getAuditsByModel(modelId)` - Get all audits for a model
-- `getAuditsByAuditor(address)` - Get all audits by auditor
-- `updateAudit(auditId, result, score)` - Update audit (auditor only)
-- `getAverageScore(modelId)` - Get average audit score for a model
+- `recordAudit(modelId, type, result, score, reportHash, isPassed)`
+- `getAudit(id)` / `getAuditsByModel(modelId)` / `getAuditsByAuditor(address)`
+- `updateAudit(id, result, score)` / `getAverageScore(modelId)`
 
-## Security Considerations
+### InferenceStore
 
-- Model hashes are stored as SHA256 for strong cryptographic verification
-- Only model owners can deactivate or update their models
-- Only auditors can update their own audit records
-- All actions are timestamped and logged via events
-- Smart contracts use Solidity 0.8+ with built-in overflow protection
+- `storeRecord(modelId, inputHash, outputHash)`
+- `getRecord(id)` / `getRecordsByUser(address)`
+- `verifyRecord(id, inputHash, outputHash)`
 
-## Future Enhancements
+## Benchmarks
 
-- Integration with IPFS for storing model files and audit reports
-- Support for multiple hash algorithms
-- Staking mechanism for auditors
-- Reputation system for models and auditors
-- Automated audit triggers
-- Integration with popular ML frameworks (TensorFlow, PyTorch)
-- Web interface for easy interaction
-- Support for federated learning model verification
+The `Benchmark` class measures:
+
+- **Hashing throughput** -- SHA-256 for 1 KB to 10 MB files
+- **Blockchain store latency** -- `storeRecord` transaction time
+- **Blockchain read latency** -- `getRecord` call time
+- **Inference latency** -- AI model response time
+- **End-to-end pipeline** -- inference + hash + blockchain store
+- **Scalability** -- batch N records, measure total time growth
+
+Run via CLI (`python cli.py benchmark`) or the Streamlit Benchmarks page.
+
+## Configuration
+
+Copy `.env.example` to `.env` and edit as needed. Key variables:
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `RPC_URL` | `http://127.0.0.1:8545` | Hardhat node URL |
+| `PRIVATE_KEY` | Hardhat account #0 | Signing key |
+| `HUGGINGFACE_TOKEN` | (empty) | For gated HF models |
+| `OPENAI_API_KEY` | (empty) | Enables ChatGPT backend |
 
 ## License
 

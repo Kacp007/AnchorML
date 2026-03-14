@@ -1,11 +1,11 @@
-"""
-AI Audit Backend Package
-Provides utilities for handling AI models, computing hashes, and preparing data for blockchain storage
-"""
+"""AI Audit System -- backend package."""
 
-from .model_handler import ModelHandler
+__version__ = "2.0.0"
+
 from .hash_calculator import HashCalculator
-from .blockchain_adapter import BlockchainAdapter
-
-__version__ = "1.0.0"
-__all__ = ["ModelHandler", "HashCalculator", "BlockchainAdapter"]
+from .model_handler import ModelHandler
+from .blockchain_service import BlockchainService
+from .inference_service import InferenceService
+from .trainer import Trainer
+from .benchmark import Benchmark
+from .config import Config

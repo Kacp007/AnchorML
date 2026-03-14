@@ -1,7 +1,8 @@
-require("@nomicfoundation/hardhat-toolbox");
+import { defineConfig } from "hardhat/config";
+import hardhatToolboxMochaEthers from "@nomicfoundation/hardhat-toolbox-mocha-ethers";
 
-/** @type import('hardhat/config').HardhatUserConfig */
-module.exports = {
+export default defineConfig({
+  plugins: [hardhatToolboxMochaEthers],
   solidity: {
     version: "0.8.19",
     settings: {
@@ -19,11 +20,13 @@ module.exports = {
   },
   networks: {
     hardhat: {
+      type: "edr-simulated",
+      chainType: "l1",
       chainId: 1337
     },
-    // Add other networks as needed
-    // localhost: {
-    //   url: "http://127.0.0.1:8545"
-    // }
+    localhost: {
+      type: "http",
+      url: "http://127.0.0.1:8545"
+    }
   }
-};
+});

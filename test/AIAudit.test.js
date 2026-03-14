@@ -1,0 +1,237 @@
+import { expect } from "chai";
+import { network } from "hardhat";
+
+// ── helpers ───────────────────────────────────────────────────────────────────
+const SAMPLE_HASH =
+  "0xabcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890";
+const DATASET_HASH =
+  "0x1111111111111111111111111111111111111111111111111111111111111111";
+
+async function deploy(contractName) {
+  const { ethers } = await network.connect();
+  const Factory = await ethers.getContractFactory(contractName);
+  const instance = await Factory.deploy();
+  await instance.waitForDeployment();
+  return { instance, ethers };
+}
+
+// ── AIModelRegistry ───────────────────────────────────────────────────────────
+describe("AIModelRegistry", function () {
+  it("should register a model and increment count", async function () {
+    const { instance } = await deploy("AIModelRegistry");
+    const tx = await instance.registerModel(
+      "TestModel", "1.0.0", SAMPLE_HASH, DATASET_HASH,
+      '{"epochs":10}', 9500, "", "CNN", "A test model"
+    );
+    await tx.wait();
+    expect(await instance.modelCount()).to.equal(1);
+  });
+
+  it("should return correct model data", async function () {
+    const { instance } = await deploy("AIModelRegistry");
+    await (await instance.registerModel(
+      "TestModel", "1.0.0", SAMPLE_HASH, DATASET_HASH,
+      '{"epochs":10}', 9500, "QmTest", "Transformer", "desc"
+    )).wait();
+
+    const m = await instance.getModel(1);
+    expect(m.modelName).to.equal("TestModel");
+    expect(m.modelVersion).to.equal("1.0.0");
+    expect(m.modelHash).to.equal(SAMPLE_HASH);
+    expect(m.datasetHash).to.equal(DATASET_HASH);
+    expect(m.accuracy).to.equal(9500);
+    expect(m.ipfsCid).to.equal("QmTest");
+    expect(m.isActive).to.equal(true);
+  });
+
+  it("should reject empty model name", async function () {
+    const { instance } = await deploy("AIModelRegistry");
+    await expect(
+      instance.registerModel("", "1.0.0", SAMPLE_HASH, DATASET_HASH,
+        "{}", 0, "", "CNN", "")
+    ).to.be.revertedWith("Model name cannot be empty");
+  });
+
+  it("should reject empty model hash", async function () {
+    const { instance, ethers } = await deploy("AIModelRegistry");
+    await expect(
+      instance.registerModel("M", "1.0.0", ethers.ZeroHash, DATASET_HASH,
+        "{}", 0, "", "CNN", "")
+    ).to.be.revertedWith("Model hash cannot be empty");
+  });
+
+  it("should deactivate a model (owner only)", async function () {
+    const { instance } = await deploy("AIModelRegistry");
+    await (await instance.registerModel(
+      "M", "1.0", SAMPLE_HASH, DATASET_HASH, "{}", 0, "", "CNN", ""
+    )).wait();
+
+    await (await instance.deactivateModel(1)).wait();
+    const m = await instance.getModel(1);
+    expect(m.isActive).to.equal(false);
+  });
+
+  it("should reject deactivation by non-owner", async function () {
+    const { instance, ethers } = await deploy("AIModelRegistry");
+    const [, other] = await ethers.getSigners();
+    await (await instance.registerModel(
+      "M", "1.0", SAMPLE_HASH, DATASET_HASH, "{}", 0, "", "CNN", ""
+    )).wait();
+
+    await expect(
+      instance.connect(other).deactivateModel(1)
+    ).to.be.revertedWith("Only owner can deactivate");
+  });
+
+  it("should verify model hash", async function () {
+    const { instance } = await deploy("AIModelRegistry");
+    await (await instance.registerModel(
+      "M", "1.0", SAMPLE_HASH, DATASET_HASH, "{}", 0, "", "CNN", ""
+    )).wait();
+
+    expect(await instance.verifyModelHash(1, SAMPLE_HASH)).to.equal(true);
+    expect(await instance.verifyModelHash(1, DATASET_HASH)).to.equal(false);
+  });
+
+  it("should track models by owner", async function () {
+    const { instance, ethers } = await deploy("AIModelRegistry");
+    const [owner] = await ethers.getSigners();
+    await (await instance.registerModel(
+      "A", "1.0", SAMPLE_HASH, DATASET_HASH, "{}", 0, "", "CNN", ""
+    )).wait();
+    await (await instance.registerModel(
+      "B", "2.0", SAMPLE_HASH, DATASET_HASH, "{}", 0, "", "RNN", ""
+    )).wait();
+
+    const ids = await instance.getModelsByOwner(owner.address);
+    expect(ids.length).to.equal(2);
+  });
+});
+
+// ── ModelAudit ────────────────────────────────────────────────────────────────
+describe("ModelAudit", function () {
+  it("should record an audit", async function () {
+    const { instance } = await deploy("ModelAudit");
+    await (await instance.recordAudit(
+      1, "bias", "No bias detected", 95, "rptHash", true
+    )).wait();
+    expect(await instance.auditCount()).to.equal(1);
+  });
+
+  it("should return correct audit data", async function () {
+    const { instance } = await deploy("ModelAudit");
+    await (await instance.recordAudit(
+      1, "performance", "Fast", 88, "rptHash", true
+    )).wait();
+
+    const a = await instance.getAudit(1);
+    expect(a.modelId).to.equal(1);
+    expect(a.auditType).to.equal("performance");
+    expect(a.score).to.equal(88);
+    expect(a.isPassed).to.equal(true);
+  });
+
+  it("should reject score > 100", async function () {
+    const { instance } = await deploy("ModelAudit");
+    await expect(
+      instance.recordAudit(1, "bias", "ok", 101, "hash", true)
+    ).to.be.revertedWith("Score must be between 0 and 100");
+  });
+
+  it("should allow only auditor to update", async function () {
+    const { instance, ethers } = await deploy("ModelAudit");
+    const [, other] = await ethers.getSigners();
+    await (await instance.recordAudit(1, "bias", "ok", 90, "h", true)).wait();
+
+    await expect(
+      instance.connect(other).updateAudit(1, "new result", 80)
+    ).to.be.revertedWith("Only auditor can update");
+
+    await (await instance.updateAudit(1, "updated", 85)).wait();
+    const a = await instance.getAudit(1);
+    expect(a.result).to.equal("updated");
+    expect(a.score).to.equal(85);
+  });
+
+  it("should compute average score", async function () {
+    const { instance } = await deploy("ModelAudit");
+    await (await instance.recordAudit(1, "a", "r", 80, "h", true)).wait();
+    await (await instance.recordAudit(1, "b", "r", 100, "h", true)).wait();
+    expect(await instance.getAverageScore(1)).to.equal(90);
+  });
+});
+
+// ── InferenceStore ────────────────────────────────────────────────────────────
+describe("InferenceStore", function () {
+  const INPUT_HASH =
+    "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const OUTPUT_HASH =
+    "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+  it("should store a record and increment count", async function () {
+    const { instance } = await deploy("InferenceStore");
+    await (await instance.storeRecord("model-1", INPUT_HASH, OUTPUT_HASH)).wait();
+    expect(await instance.recordCount()).to.equal(1);
+  });
+
+  it("should return correct record data", async function () {
+    const { instance, ethers } = await deploy("InferenceStore");
+    const [user] = await ethers.getSigners();
+    await (await instance.storeRecord("model-1", INPUT_HASH, OUTPUT_HASH)).wait();
+
+    const r = await instance.getRecord(1);
+    expect(r.user).to.equal(user.address);
+    expect(r.inputHash).to.equal(INPUT_HASH);
+    expect(r.outputHash).to.equal(OUTPUT_HASH);
+    expect(r.modelId).to.equal("model-1");
+  });
+
+  it("should reject empty input hash", async function () {
+    const { instance, ethers } = await deploy("InferenceStore");
+    await expect(
+      instance.storeRecord("m", ethers.ZeroHash, OUTPUT_HASH)
+    ).to.be.revertedWith("Input hash cannot be empty");
+  });
+
+  it("should reject empty output hash", async function () {
+    const { instance, ethers } = await deploy("InferenceStore");
+    await expect(
+      instance.storeRecord("m", INPUT_HASH, ethers.ZeroHash)
+    ).to.be.revertedWith("Output hash cannot be empty");
+  });
+
+  it("should reject empty model ID", async function () {
+    const { instance } = await deploy("InferenceStore");
+    await expect(
+      instance.storeRecord("", INPUT_HASH, OUTPUT_HASH)
+    ).to.be.revertedWith("Model ID cannot be empty");
+  });
+
+  it("should verify matching hashes", async function () {
+    const { instance } = await deploy("InferenceStore");
+    await (await instance.storeRecord("m", INPUT_HASH, OUTPUT_HASH)).wait();
+
+    expect(await instance.verifyRecord(1, INPUT_HASH, OUTPUT_HASH)).to.equal(true);
+    expect(await instance.verifyRecord(1, OUTPUT_HASH, INPUT_HASH)).to.equal(false);
+  });
+
+  it("should track records by user", async function () {
+    const { instance, ethers } = await deploy("InferenceStore");
+    const [user, other] = await ethers.getSigners();
+    await (await instance.storeRecord("m1", INPUT_HASH, OUTPUT_HASH)).wait();
+    await (await instance.storeRecord("m2", INPUT_HASH, OUTPUT_HASH)).wait();
+
+    const ids = await instance.getRecordsByUser(user.address);
+    expect(ids.length).to.equal(2);
+
+    const otherIds = await instance.getRecordsByUser(other.address);
+    expect(otherIds.length).to.equal(0);
+  });
+
+  it("should emit RecordStored event", async function () {
+    const { instance } = await deploy("InferenceStore");
+    await expect(instance.storeRecord("m1", INPUT_HASH, OUTPUT_HASH))
+      .to.emit(instance, "RecordStored")
+      .withArgs(1, await (await (await network.connect()).ethers.getSigners())[0].getAddress(), "m1", INPUT_HASH, OUTPUT_HASH, (v) => v > 0n);
+  });
+});

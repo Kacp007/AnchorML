@@ -1,10 +1,26 @@
-# AI Audit Backend - Python Dependencies
-
-# HTTP library for downloading models
-requests>=2.31.0
-
-# Web3 library for Ethereum interaction (optional, for future blockchain integration)
+# Blockchain
 web3>=6.0.0
 
-# Additional utilities
+# Configuration
 python-dotenv>=1.0.0
+
+# HTTP
+requests>=2.31.0
+
+# ML / AI
+huggingface_hub>=0.20.0
+transformers>=4.36.0
+torch>=2.1.0
+datasets>=2.16.0
+scikit-learn>=1.3.0
+joblib>=1.3.0
+numpy>=1.24.0
+
+# Frontend
+streamlit>=1.29.0
+
+# CLI
+click>=8.1.0
+
+# OpenAI (optional -- only needed for ChatGPT backend)
+openai>=1.6.0
