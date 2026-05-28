@@ -1,0 +1,439 @@
+"""
+Blockchain Service
+Sends real transactions and reads state from the deployed smart contracts
+via Web3.py.
+"""
+
+import logging
+import time
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional
+
+from web3 import Web3
+from web3.logs import DISCARD
+
+from core.config import Config
+from core.hashing import hash_to_bytes32
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class TxReceiptInfo:
+    tx_hash: str
+    block_number: int
+    gas_used: int
+    effective_gas_price: int
+    tx_cost_wei: int
+    sign_ms: float = 0.0
+    submit_ms: float = 0.0
+    mined_ms: float = 0.0
+    total_ms: float = 0.0
+
+    def as_dict(self) -> Dict[str, Any]:
+        return {
+            "tx_hash": self.tx_hash,
+            "block_number": self.block_number,
+            "gas_used": self.gas_used,
+            "effective_gas_price": self.effective_gas_price,
+            "tx_cost_wei": self.tx_cost_wei,
+            "tx_cost_gwei": round(self.tx_cost_wei / 1e9, 6),
+            "tx_cost_eth": round(self.tx_cost_wei / 1e18, 12),
+            "sign_ms": round(self.sign_ms, 3),
+            "submit_ms": round(self.submit_ms, 3),
+            "mined_ms": round(self.mined_ms, 3),
+            "total_ms": round(self.total_ms, 3),
+        }
+
+
+@dataclass
+class ModelRecord:
+    model_id: int
+    model_name: str
+    model_version: str
+    model_hash: str
+    dataset_hash: str
+    training_params: str
+    accuracy: int
+    ipfs_cid: str
+    owner: str
+    timestamp: int
+    model_type: str
+    description: str
+    is_active: bool
+    provenance_hash: str = ""
+    metadata_uri: str = ""
+
+
+@dataclass
+class AuditRecord:
+    audit_id: int
+    model_id: int
+    auditor: str
+    timestamp: int
+    audit_type: str
+    result: str
+    score: int
+    report_hash: str
+    is_passed: bool
+
+
+@dataclass
+class InferenceRecord:
+    record_id: int
+    user: str
+    input_hash: str
+    output_hash: str
+    timestamp: int
+    model_id: int
+
+
+class BlockchainService:
+    """Talks to the three deployed contracts over JSON-RPC."""
+
+    def __init__(
+        self,
+        rpc_url: Optional[str] = None,
+        private_key: Optional[str] = None,
+    ):
+        self.w3 = Web3(Web3.HTTPProvider(rpc_url or Config.RPC_URL))
+        self._private_key = private_key or Config.PRIVATE_KEY
+        self._account = self.w3.eth.account.from_key(self._private_key)
+        self.address = self._account.address
+
+        self.registry = self._load_contract(
+            "AIModelRegistry", Config.REGISTRY_ADDRESS
+        )
+        self.audit = self._load_contract("ModelAudit", Config.AUDIT_ADDRESS)
+        self.inference = self._load_contract(
+            "InferenceStore", Config.INFERENCE_ADDRESS
+        )
+
+    # ------------------------------------------------------------------
+    # Helpers
+    # ------------------------------------------------------------------
+
+    def _load_contract(self, name: str, address: str):
+        if not address:
+            logger.warning("No address configured for %s", name)
+            return None
+        abi = self._read_abi(name)
+        return self.w3.eth.contract(
+            address=Web3.to_checksum_address(address), abi=abi
+        )
+
+    def _read_abi(self, contract_name: str) -> list:
+        import json
+
+        artifact_path = (
+            Config.ARTIFACTS_DIR
+            / "contracts"
+            / f"{contract_name}.sol"
+            / f"{contract_name}.json"
+        )
+        with open(artifact_path) as f:
+            return json.load(f)["abi"]
+
+    def _send_tx(self, fn) -> TxReceiptInfo:
+        """Build, sign and send a contract call; capture gas + timing."""
+        t0 = time.perf_counter()
+        tx = fn.build_transaction(
+            {
+                "from": self.address,
+                "nonce": self.w3.eth.get_transaction_count(self.address),
+                "gas": 3_000_000,
+                "gasPrice": self.w3.eth.gas_price,
+                "chainId": self.w3.eth.chain_id,
+            }
+        )
+        signed = self.w3.eth.account.sign_transaction(tx, self._private_key)
+        t_signed = time.perf_counter()
+
+        tx_hash = self.w3.eth.send_raw_transaction(signed.raw_transaction)
+        t_submitted = time.perf_counter()
+
+        receipt = self.w3.eth.wait_for_transaction_receipt(tx_hash)
+        t_mined = time.perf_counter()
+
+        effective_gas_price = receipt.get("effectiveGasPrice") or self.w3.eth.gas_price
+        gas_used = receipt.get("gasUsed", 0)
+        info = TxReceiptInfo(
+            tx_hash=tx_hash.hex(),
+            block_number=receipt.blockNumber,
+            gas_used=gas_used,
+            effective_gas_price=effective_gas_price,
+            tx_cost_wei=gas_used * effective_gas_price,
+            sign_ms=(t_signed - t0) * 1000,
+            submit_ms=(t_submitted - t_signed) * 1000,
+            mined_ms=(t_mined - t_submitted) * 1000,
+            total_ms=(t_mined - t0) * 1000,
+        )
+        logger.info(
+            "TX %s mined in block %s (gas=%s)",
+            info.tx_hash, info.block_number, info.gas_used,
+        )
+        self._last_receipt = receipt
+        return info
+
+    @property
+    def is_connected(self) -> bool:
+        return self.w3.is_connected()
+
+    # ------------------------------------------------------------------
+    # AIModelRegistry
+    # ------------------------------------------------------------------
+
+    def register_model(
+        self,
+        model_name: str,
+        model_version: str,
+        model_hash: str,
+        dataset_hash: str = "0x" + "00" * 32,
+        training_params: str = "{}",
+        accuracy: int = 0,
+        ipfs_cid: str = "",
+        model_type: str = "",
+        description: str = "",
+        provenance_hash: str = "0x" + "00" * 32,
+        metadata_uri: str = "",
+    ) -> Dict[str, Any]:
+        fn = self.registry.functions.registerModel(
+            model_name,
+            model_version,
+            self._to_bytes32(model_hash),
+            self._to_bytes32(dataset_hash),
+            training_params,
+            accuracy,
+            ipfs_cid,
+            model_type,
+            description,
+            self._to_bytes32(provenance_hash),
+            metadata_uri,
+        )
+        info = self._send_tx(fn)
+        model_id = self._event_id(
+            self.registry, "ModelRegistered", "modelId", "modelCount"
+        )
+        return {"tx_hash": info.tx_hash, "model_id": model_id, "receipt": info}
+
+    def get_model(self, model_id: int) -> ModelRecord:
+        raw = self.registry.functions.getModel(model_id).call()
+        return ModelRecord(
+            model_id=model_id,
+            owner=raw[0],
+            timestamp=raw[1],
+            accuracy=raw[2],
+            is_active=raw[3],
+            model_hash=self._hex(raw[4]),
+            dataset_hash=self._hex(raw[5]),
+            model_name=raw[6],
+            model_version=raw[7],
+            training_params=raw[8],
+            ipfs_cid=raw[9],
+            model_type=raw[10],
+            description=raw[11],
+            provenance_hash=self._hex(raw[12]) if len(raw) > 12 else "",
+            metadata_uri=raw[13] if len(raw) > 13 else "",
+        )
+
+    def get_model_count(self) -> int:
+        return self.registry.functions.modelCount().call()
+
+    def verify_model_hash(self, model_id: int, model_hash: str) -> bool:
+        return self.registry.functions.verifyModelHash(
+            model_id, self._to_bytes32(model_hash)
+        ).call()
+
+    def get_models_by_owner(self, owner: str) -> List[int]:
+        return self.registry.functions.getModelsByOwner(
+            Web3.to_checksum_address(owner)
+        ).call()
+
+    # ------------------------------------------------------------------
+    # ModelAudit
+    # ------------------------------------------------------------------
+
+    def record_audit(
+        self,
+        model_id: int,
+        audit_type: str,
+        result: str,
+        score: int,
+        report_hash: str,
+        is_passed: bool,
+    ) -> Dict[str, Any]:
+        fn = self.audit.functions.recordAudit(
+            model_id, audit_type, result, score,
+            self._to_bytes32(report_hash), is_passed,
+        )
+        info = self._send_tx(fn)
+        audit_id = self._event_id(
+            self.audit, "AuditRecorded", "auditId", "auditCount"
+        )
+        return {"tx_hash": info.tx_hash, "audit_id": audit_id, "receipt": info}
+
+    def get_audit(self, audit_id: int) -> AuditRecord:
+        raw = self.audit.functions.getAudit(audit_id).call()
+        return AuditRecord(
+            audit_id=audit_id,
+            auditor=raw[0],
+            timestamp=raw[1],
+            score=raw[2],
+            is_passed=raw[3],
+            model_id=raw[4],
+            report_hash=self._hex(raw[5]),
+            audit_type=raw[6],
+            result=raw[7],
+        )
+
+    def get_audit_count(self) -> int:
+        return self.audit.functions.auditCount().call()
+
+    def get_audits_by_model(self, model_id: int) -> List[int]:
+        return self.audit.functions.getAuditsByModel(model_id).call()
+
+    # ------------------------------------------------------------------
+    # InferenceStore
+    # ------------------------------------------------------------------
+
+    def store_inference(
+        self, model_id: int, input_hash: str, output_hash: str
+    ) -> Dict[str, Any]:
+        fn = self.inference.functions.storeRecord(
+            int(model_id),
+            self._to_bytes32(input_hash),
+            self._to_bytes32(output_hash),
+        )
+        info = self._send_tx(fn)
+        record_id = self._event_id(
+            self.inference, "RecordStored", "recordId", "recordCount"
+        )
+        return {"tx_hash": info.tx_hash, "record_id": record_id, "receipt": info}
+
+    def get_inference(self, record_id: int) -> InferenceRecord:
+        raw = self.inference.functions.getRecord(record_id).call()
+        return InferenceRecord(
+            record_id=record_id,
+            user=raw[0],
+            timestamp=raw[1],
+            model_id=raw[2],
+            input_hash=self._hex(raw[3]),
+            output_hash=self._hex(raw[4]),
+        )
+
+    def get_inference_count(self) -> int:
+        return self.inference.functions.recordCount().call()
+
+    def verify_inference(
+        self, record_id: int, input_hash: str, output_hash: str
+    ) -> bool:
+        return self.inference.functions.verifyRecord(
+            record_id,
+            self._to_bytes32(input_hash),
+            self._to_bytes32(output_hash),
+        ).call()
+
+    def get_records_by_user(self, user: str) -> List[int]:
+        return self.inference.functions.getRecordsByUser(
+            Web3.to_checksum_address(user)
+        ).call()
+
+    # ------------------------------------------------------------------
+    # Chain inspection (used by the ledger visualisation)
+    # ------------------------------------------------------------------
+
+    def get_block(self, block_identifier, full_transactions: bool = False) -> Dict[str, Any]:
+        block = self.w3.eth.get_block(block_identifier, full_transactions=full_transactions)
+        return dict(block)
+
+    def get_latest_block_number(self) -> int:
+        return self.w3.eth.block_number
+
+    def get_transaction_receipt(self, tx_hash: str) -> Dict[str, Any]:
+        return dict(self.w3.eth.get_transaction_receipt(tx_hash))
+
+    def collect_chain_events(self, from_block: int, to_block: int) -> Dict[int, List[Dict[str, Any]]]:
+        """Decode our contracts' events across a block range.
+
+        Returns ``{block_number: [event_descriptor, ...]}``. Each descriptor has
+        a ``kind`` ("model" / "inference" / "audit"), a short label, and the
+        decoded args. Used by the ledger visualisation to annotate blocks.
+        """
+        decoders = []
+        if self.registry is not None:
+            decoders.append(("model", self.registry.events.ModelRegistered, self._describe_model))
+        if self.inference is not None:
+            decoders.append(("inference", self.inference.events.RecordStored, self._describe_inference))
+        if self.audit is not None:
+            decoders.append(("audit", self.audit.events.AuditRecorded, self._describe_audit))
+
+        out: Dict[int, List[Dict[str, Any]]] = {}
+        for block_num in range(max(from_block, 0), to_block + 1):
+            try:
+                block = self.w3.eth.get_block(block_num, full_transactions=False)
+            except Exception:
+                continue
+            for tx_hash in block.transactions:
+                try:
+                    receipt = self.w3.eth.get_transaction_receipt(tx_hash)
+                except Exception:
+                    continue
+                for kind, event, describe in decoders:
+                    try:
+                        logs = event().process_receipt(receipt, errors=DISCARD)
+                    except Exception:
+                        logs = []
+                    for log in logs:
+                        out.setdefault(block_num, []).append({
+                            "kind": kind,
+                            "label": describe(log["args"]),
+                            "tx_hash": tx_hash.hex() if hasattr(tx_hash, "hex") else str(tx_hash),
+                            "args": {k: self._jsonable(v) for k, v in dict(log["args"]).items()},
+                        })
+        return out
+
+    @staticmethod
+    def _describe_model(args) -> str:
+        return f"Model #{args['modelId']} registered: {args.get('modelName', '')}"
+
+    @staticmethod
+    def _describe_inference(args) -> str:
+        return f"Inference #{args['recordId']} stored (model {args.get('modelId', '?')})"
+
+    @staticmethod
+    def _describe_audit(args) -> str:
+        return f"Audit #{args['auditId']} recorded ({args.get('auditType', '')})"
+
+    @staticmethod
+    def _jsonable(value):
+        if isinstance(value, (bytes, bytearray)):
+            return "0x" + value.hex()
+        return value
+
+    # ------------------------------------------------------------------
+    # Utilities
+    # ------------------------------------------------------------------
+
+    def _event_id(self, contract, event_name: str, arg_name: str, fallback_counter: str) -> int:
+        """Resolve a new record id from the just-mined receipt's event log.
+
+        Falls back to reading the on-chain counter if the log cannot be
+        decoded (keeps behaviour robust across ABI variations).
+        """
+        receipt = getattr(self, "_last_receipt", None)
+        if receipt is not None:
+            try:
+                logs = contract.events[event_name]().process_receipt(receipt, errors=DISCARD)
+                if logs:
+                    return int(logs[0]["args"][arg_name])
+            except Exception:
+                logger.debug("Could not decode %s event; using counter", event_name)
+        return int(contract.functions[fallback_counter]().call())
+
+    @staticmethod
+    def _hex(value) -> str:
+        return value.hex() if isinstance(value, (bytes, bytearray)) else value
+
+    @staticmethod
+    def _to_bytes32(hex_str: str) -> bytes:
+        return hash_to_bytes32(hex_str)

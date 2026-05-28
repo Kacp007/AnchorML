@@ -14,7 +14,7 @@ import type { TypedContractEvent, TypedDeferredTopicFilter, TypedEventLog, Typed
 encodeFunctionData(functionFragment: 'getRecordsByUser', values: [AddressLike]): string;
 encodeFunctionData(functionFragment: 'recordCount', values?: undefined): string;
 encodeFunctionData(functionFragment: 'records', values: [BigNumberish]): string;
-encodeFunctionData(functionFragment: 'storeRecord', values: [string, BytesLike, BytesLike]): string;
+encodeFunctionData(functionFragment: 'storeRecord', values: [BigNumberish, BytesLike, BytesLike]): string;
 encodeFunctionData(functionFragment: 'verifyRecord', values: [BigNumberish, BytesLike, BytesLike]): string;
 
     decodeFunctionResult(functionFragment: 'getRecord', data: BytesLike): Result;
@@ -27,9 +27,9 @@ decodeFunctionResult(functionFragment: 'verifyRecord', data: BytesLike): Result;
 
   
     export namespace RecordStoredEvent {
-      export type InputTuple = [recordId: BigNumberish, user: AddressLike, modelId: string, inputHash: BytesLike, outputHash: BytesLike, timestamp: BigNumberish];
-      export type OutputTuple = [recordId: bigint, user: string, modelId: string, inputHash: string, outputHash: string, timestamp: bigint];
-      export interface OutputObject {recordId: bigint, user: string, modelId: string, inputHash: string, outputHash: string, timestamp: bigint };
+      export type InputTuple = [recordId: BigNumberish, user: AddressLike, modelId: BigNumberish, inputHash: BytesLike, outputHash: BytesLike, timestamp: BigNumberish];
+      export type OutputTuple = [recordId: bigint, user: string, modelId: bigint, inputHash: string, outputHash: string, timestamp: bigint];
+      export interface OutputObject {recordId: bigint, user: string, modelId: bigint, inputHash: string, outputHash: string, timestamp: bigint };
       export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>
       export type Filter = TypedDeferredTopicFilter<Event>
       export type Log = TypedEventLog<Event>
@@ -74,7 +74,7 @@ decodeFunctionResult(functionFragment: 'verifyRecord', data: BytesLike): Result;
     
     getRecord: TypedContractMethod<
       [_recordId: BigNumberish, ],
-      [[string, string, string, bigint, string] & {user: string, inputHash: string, outputHash: string, timestamp: bigint, modelId: string }],
+      [[string, bigint, bigint, string, string] & {user: string, timestamp: bigint, modelId: bigint, inputHash: string, outputHash: string }],
       'view'
     >
     
@@ -98,14 +98,14 @@ decodeFunctionResult(functionFragment: 'verifyRecord', data: BytesLike): Result;
     
     records: TypedContractMethod<
       [arg0: BigNumberish, ],
-      [[string, string, string, bigint, string] & {user: string, inputHash: string, outputHash: string, timestamp: bigint, modelId: string }],
+      [[string, bigint, bigint, string, string] & {user: string, timestamp: bigint, modelId: bigint, inputHash: string, outputHash: string }],
       'view'
     >
     
 
     
     storeRecord: TypedContractMethod<
-      [_modelId: string, _inputHash: BytesLike, _outputHash: BytesLike, ],
+      [_modelId: BigNumberish, _inputHash: BytesLike, _outputHash: BytesLike, ],
       [bigint],
       'nonpayable'
     >
@@ -124,7 +124,7 @@ decodeFunctionResult(functionFragment: 'verifyRecord', data: BytesLike): Result;
 
     getFunction(nameOrSignature: 'getRecord'): TypedContractMethod<
       [_recordId: BigNumberish, ],
-      [[string, string, string, bigint, string] & {user: string, inputHash: string, outputHash: string, timestamp: bigint, modelId: string }],
+      [[string, bigint, bigint, string, string] & {user: string, timestamp: bigint, modelId: bigint, inputHash: string, outputHash: string }],
       'view'
     >;
 getFunction(nameOrSignature: 'getRecordsByUser'): TypedContractMethod<
@@ -139,11 +139,11 @@ getFunction(nameOrSignature: 'recordCount'): TypedContractMethod<
     >;
 getFunction(nameOrSignature: 'records'): TypedContractMethod<
       [arg0: BigNumberish, ],
-      [[string, string, string, bigint, string] & {user: string, inputHash: string, outputHash: string, timestamp: bigint, modelId: string }],
+      [[string, bigint, bigint, string, string] & {user: string, timestamp: bigint, modelId: bigint, inputHash: string, outputHash: string }],
       'view'
     >;
 getFunction(nameOrSignature: 'storeRecord'): TypedContractMethod<
-      [_modelId: string, _inputHash: BytesLike, _outputHash: BytesLike, ],
+      [_modelId: BigNumberish, _inputHash: BytesLike, _outputHash: BytesLike, ],
       [bigint],
       'nonpayable'
     >;
@@ -157,7 +157,7 @@ getFunction(nameOrSignature: 'verifyRecord'): TypedContractMethod<
 
     filters: {
       
-      'RecordStored(uint256,address,string,bytes32,bytes32,uint256)': TypedContractEvent<RecordStoredEvent.InputTuple, RecordStoredEvent.OutputTuple, RecordStoredEvent.OutputObject>;
+      'RecordStored(uint256,address,uint256,bytes32,bytes32,uint256)': TypedContractEvent<RecordStoredEvent.InputTuple, RecordStoredEvent.OutputTuple, RecordStoredEvent.OutputObject>;
       RecordStored: TypedContractEvent<RecordStoredEvent.InputTuple, RecordStoredEvent.OutputTuple, RecordStoredEvent.OutputObject>;
     
     };

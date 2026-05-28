@@ -1,0 +1,104 @@
+"""
+TrainingService -- single orchestration entry point for training + provenance
++ on-chain registration. Both the CLI and the Streamlit UI go through here so
+the full flow stays identical and DRY.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from typing import Any, Dict, Optional
+
+from core.config import Config
+from provenance import build_model_provenance, provenance_hash, write_manifest
+from training.base import TrainingResult
+from training.registry import get_trainer
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class RegistrationResult:
+    model_id: Optional[int] = None
+    tx_hash: Optional[str] = None
+    provenance_hash: str = ""
+    metadata_uri: str = ""
+    manifest_path: str = ""
+    gas: Optional[Dict[str, Any]] = None
+
+
+@dataclass
+class TrainAndRegisterResult:
+    training: TrainingResult
+    registration: Optional[RegistrationResult] = None
+
+
+class TrainingService:
+    """Run a training adapter, build provenance, and register on-chain."""
+
+    def __init__(self, blockchain_service=None, models_dir: Optional[str] = None):
+        self._bc = blockchain_service
+        self._models_dir = models_dir or Config.MODELS_DIR
+
+    def train(self, backend: str, **train_kwargs) -> TrainingResult:
+        trainer = get_trainer(backend, models_dir=self._models_dir)
+        return trainer.train(**train_kwargs)
+
+    def register(
+        self,
+        result: TrainingResult,
+        description: str = "",
+    ) -> RegistrationResult:
+        """Build the provenance manifest and register the model on-chain."""
+        prov = build_model_provenance(result)
+        prov_hash = provenance_hash(prov)
+
+        # Manifest filename keyed by model name+version until we know the id.
+        ref = f"{result.model_name}_v{result.model_version}"
+        manifest_path = write_manifest(prov, ref)
+        metadata_uri = result.artifact_uri or manifest_path.as_uri()
+
+        if not self._bc:
+            return RegistrationResult(
+                provenance_hash=prov_hash,
+                metadata_uri=metadata_uri,
+                manifest_path=str(manifest_path),
+            )
+
+        import json
+
+        res = self._bc.register_model(
+            model_name=result.model_name,
+            model_version=result.model_version,
+            model_hash=result.model_hash,
+            dataset_hash=result.dataset_hash,
+            training_params=json.dumps(result.training_params),
+            accuracy=int(result.accuracy * 10000),
+            model_type=result.model_type,
+            description=description or f"{result.task_type} ({result.framework})",
+            provenance_hash=prov_hash,
+            metadata_uri=metadata_uri,
+        )
+
+        receipt = res.get("receipt")
+        gas = receipt.as_dict() if receipt is not None else None
+        return RegistrationResult(
+            model_id=res.get("model_id"),
+            tx_hash=res.get("tx_hash"),
+            provenance_hash=prov_hash,
+            metadata_uri=metadata_uri,
+            manifest_path=str(manifest_path),
+            gas=gas,
+        )
+
+    def train_and_register(
+        self,
+        backend: str,
+        register: bool = True,
+        description: str = "",
+        **train_kwargs,
+    ) -> TrainAndRegisterResult:
+        result = self.train(backend, **train_kwargs)
+        registration = self.register(result, description=description) if register else None
+        return TrainAndRegisterResult(training=result, registration=registration)

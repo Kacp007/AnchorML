@@ -18,7 +18,7 @@ encodeFunctionData(functionFragment: 'getAuditsByAuditor', values: [AddressLike]
 encodeFunctionData(functionFragment: 'getAuditsByModel', values: [BigNumberish]): string;
 encodeFunctionData(functionFragment: 'getAverageScore', values: [BigNumberish]): string;
 encodeFunctionData(functionFragment: 'modelAudits', values: [BigNumberish, BigNumberish]): string;
-encodeFunctionData(functionFragment: 'recordAudit', values: [BigNumberish, string, string, BigNumberish, string, boolean]): string;
+encodeFunctionData(functionFragment: 'recordAudit', values: [BigNumberish, string, string, BigNumberish, BytesLike, boolean]): string;
 encodeFunctionData(functionFragment: 'updateAudit', values: [BigNumberish, string, BigNumberish]): string;
 
     decodeFunctionResult(functionFragment: 'auditCount', data: BytesLike): Result;
@@ -110,7 +110,7 @@ decodeFunctionResult(functionFragment: 'updateAudit', data: BytesLike): Result;
     
     audits: TypedContractMethod<
       [arg0: BigNumberish, ],
-      [[bigint, string, bigint, string, string, bigint, string, boolean] & {modelId: bigint, auditor: string, timestamp: bigint, auditType: string, result: string, score: bigint, reportHash: string, isPassed: boolean }],
+      [[string, bigint, bigint, boolean, bigint, string, string, string] & {auditor: string, timestamp: bigint, score: bigint, isPassed: boolean, modelId: bigint, reportHash: string, auditType: string, result: string }],
       'view'
     >
     
@@ -118,7 +118,7 @@ decodeFunctionResult(functionFragment: 'updateAudit', data: BytesLike): Result;
     
     getAudit: TypedContractMethod<
       [_auditId: BigNumberish, ],
-      [[bigint, string, bigint, string, string, bigint, string, boolean] & {modelId: bigint, auditor: string, timestamp: bigint, auditType: string, result: string, score: bigint, reportHash: string, isPassed: boolean }],
+      [[string, bigint, bigint, boolean, bigint, string, string, string] & {auditor: string, timestamp: bigint, score: bigint, isPassed: boolean, modelId: bigint, reportHash: string, auditType: string, result: string }],
       'view'
     >
     
@@ -157,7 +157,7 @@ decodeFunctionResult(functionFragment: 'updateAudit', data: BytesLike): Result;
 
     
     recordAudit: TypedContractMethod<
-      [_modelId: BigNumberish, _auditType: string, _result: string, _score: BigNumberish, _reportHash: string, _isPassed: boolean, ],
+      [_modelId: BigNumberish, _auditType: string, _result: string, _score: BigNumberish, _reportHash: BytesLike, _isPassed: boolean, ],
       [bigint],
       'nonpayable'
     >
@@ -186,12 +186,12 @@ getFunction(nameOrSignature: 'auditorAudits'): TypedContractMethod<
     >;
 getFunction(nameOrSignature: 'audits'): TypedContractMethod<
       [arg0: BigNumberish, ],
-      [[bigint, string, bigint, string, string, bigint, string, boolean] & {modelId: bigint, auditor: string, timestamp: bigint, auditType: string, result: string, score: bigint, reportHash: string, isPassed: boolean }],
+      [[string, bigint, bigint, boolean, bigint, string, string, string] & {auditor: string, timestamp: bigint, score: bigint, isPassed: boolean, modelId: bigint, reportHash: string, auditType: string, result: string }],
       'view'
     >;
 getFunction(nameOrSignature: 'getAudit'): TypedContractMethod<
       [_auditId: BigNumberish, ],
-      [[bigint, string, bigint, string, string, bigint, string, boolean] & {modelId: bigint, auditor: string, timestamp: bigint, auditType: string, result: string, score: bigint, reportHash: string, isPassed: boolean }],
+      [[string, bigint, bigint, boolean, bigint, string, string, string] & {auditor: string, timestamp: bigint, score: bigint, isPassed: boolean, modelId: bigint, reportHash: string, auditType: string, result: string }],
       'view'
     >;
 getFunction(nameOrSignature: 'getAuditsByAuditor'): TypedContractMethod<
@@ -215,7 +215,7 @@ getFunction(nameOrSignature: 'modelAudits'): TypedContractMethod<
       'view'
     >;
 getFunction(nameOrSignature: 'recordAudit'): TypedContractMethod<
-      [_modelId: BigNumberish, _auditType: string, _result: string, _score: BigNumberish, _reportHash: string, _isPassed: boolean, ],
+      [_modelId: BigNumberish, _auditType: string, _result: string, _score: BigNumberish, _reportHash: BytesLike, _isPassed: boolean, ],
       [bigint],
       'nonpayable'
     >;

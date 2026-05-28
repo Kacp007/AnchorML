@@ -396,6 +396,9 @@ deployed_addresses.json
 # Trained model files
 models/
 
+# Generated provenance manifests
+manifests/
+
 # NVidia Nsight GPU debugger configuration file
 *.nvuser
 

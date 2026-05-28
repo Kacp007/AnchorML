@@ -16,7 +16,7 @@ encodeFunctionData(functionFragment: 'getModelsByOwner', values: [AddressLike]):
 encodeFunctionData(functionFragment: 'modelCount', values?: undefined): string;
 encodeFunctionData(functionFragment: 'models', values: [BigNumberish]): string;
 encodeFunctionData(functionFragment: 'ownerModels', values: [AddressLike, BigNumberish]): string;
-encodeFunctionData(functionFragment: 'registerModel', values: [string, string, BytesLike, BytesLike, string, BigNumberish, string, string, string]): string;
+encodeFunctionData(functionFragment: 'registerModel', values: [string, string, BytesLike, BytesLike, string, BigNumberish, string, string, string, BytesLike, string]): string;
 encodeFunctionData(functionFragment: 'updateModelDescription', values: [BigNumberish, string]): string;
 encodeFunctionData(functionFragment: 'verifyModelHash', values: [BigNumberish, BytesLike]): string;
 
@@ -45,9 +45,9 @@ decodeFunctionResult(functionFragment: 'verifyModelHash', data: BytesLike): Resu
   
 
     export namespace ModelRegisteredEvent {
-      export type InputTuple = [modelId: BigNumberish, modelName: string, modelHash: BytesLike, datasetHash: BytesLike, owner: AddressLike, timestamp: BigNumberish];
-      export type OutputTuple = [modelId: bigint, modelName: string, modelHash: string, datasetHash: string, owner: string, timestamp: bigint];
-      export interface OutputObject {modelId: bigint, modelName: string, modelHash: string, datasetHash: string, owner: string, timestamp: bigint };
+      export type InputTuple = [modelId: BigNumberish, modelName: string, modelHash: BytesLike, datasetHash: BytesLike, provenanceHash: BytesLike, owner: AddressLike, timestamp: BigNumberish];
+      export type OutputTuple = [modelId: bigint, modelName: string, modelHash: string, datasetHash: string, provenanceHash: string, owner: string, timestamp: bigint];
+      export interface OutputObject {modelId: bigint, modelName: string, modelHash: string, datasetHash: string, provenanceHash: string, owner: string, timestamp: bigint };
       export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>
       export type Filter = TypedDeferredTopicFilter<Event>
       export type Log = TypedEventLog<Event>
@@ -112,7 +112,7 @@ decodeFunctionResult(functionFragment: 'verifyModelHash', data: BytesLike): Resu
     
     getModel: TypedContractMethod<
       [_modelId: BigNumberish, ],
-      [[string, string, string, string, string, bigint, string, string, bigint, string, string, boolean] & {modelName: string, modelVersion: string, modelHash: string, datasetHash: string, trainingParams: string, accuracy: bigint, ipfsCid: string, owner: string, timestamp: bigint, modelType: string, description: string, isActive: boolean }],
+      [[string, bigint, bigint, boolean, string, string, string, string, string, string, string, string, string, string] & {owner: string, timestamp: bigint, accuracy: bigint, isActive: boolean, modelHash: string, datasetHash: string, modelName: string, modelVersion: string, trainingParams: string, ipfsCid: string, modelType: string, description: string, provenanceHash: string, metadataURI: string }],
       'view'
     >
     
@@ -136,7 +136,7 @@ decodeFunctionResult(functionFragment: 'verifyModelHash', data: BytesLike): Resu
     
     models: TypedContractMethod<
       [arg0: BigNumberish, ],
-      [[string, string, string, string, string, bigint, string, string, bigint, string, string, boolean] & {modelName: string, modelVersion: string, modelHash: string, datasetHash: string, trainingParams: string, accuracy: bigint, ipfsCid: string, owner: string, timestamp: bigint, modelType: string, description: string, isActive: boolean }],
+      [[string, bigint, bigint, boolean, string, string, string, string, string, string, string, string, string, string] & {owner: string, timestamp: bigint, accuracy: bigint, isActive: boolean, modelHash: string, datasetHash: string, provenanceHash: string, modelName: string, modelVersion: string, trainingParams: string, ipfsCid: string, modelType: string, description: string, metadataURI: string }],
       'view'
     >
     
@@ -151,7 +151,7 @@ decodeFunctionResult(functionFragment: 'verifyModelHash', data: BytesLike): Resu
 
     
     registerModel: TypedContractMethod<
-      [_modelName: string, _modelVersion: string, _modelHash: BytesLike, _datasetHash: BytesLike, _trainingParams: string, _accuracy: BigNumberish, _ipfsCid: string, _modelType: string, _description: string, ],
+      [_modelName: string, _modelVersion: string, _modelHash: BytesLike, _datasetHash: BytesLike, _trainingParams: string, _accuracy: BigNumberish, _ipfsCid: string, _modelType: string, _description: string, _provenanceHash: BytesLike, _metadataURI: string, ],
       [bigint],
       'nonpayable'
     >
@@ -183,7 +183,7 @@ decodeFunctionResult(functionFragment: 'verifyModelHash', data: BytesLike): Resu
     >;
 getFunction(nameOrSignature: 'getModel'): TypedContractMethod<
       [_modelId: BigNumberish, ],
-      [[string, string, string, string, string, bigint, string, string, bigint, string, string, boolean] & {modelName: string, modelVersion: string, modelHash: string, datasetHash: string, trainingParams: string, accuracy: bigint, ipfsCid: string, owner: string, timestamp: bigint, modelType: string, description: string, isActive: boolean }],
+      [[string, bigint, bigint, boolean, string, string, string, string, string, string, string, string, string, string] & {owner: string, timestamp: bigint, accuracy: bigint, isActive: boolean, modelHash: string, datasetHash: string, modelName: string, modelVersion: string, trainingParams: string, ipfsCid: string, modelType: string, description: string, provenanceHash: string, metadataURI: string }],
       'view'
     >;
 getFunction(nameOrSignature: 'getModelsByOwner'): TypedContractMethod<
@@ -198,7 +198,7 @@ getFunction(nameOrSignature: 'modelCount'): TypedContractMethod<
     >;
 getFunction(nameOrSignature: 'models'): TypedContractMethod<
       [arg0: BigNumberish, ],
-      [[string, string, string, string, string, bigint, string, string, bigint, string, string, boolean] & {modelName: string, modelVersion: string, modelHash: string, datasetHash: string, trainingParams: string, accuracy: bigint, ipfsCid: string, owner: string, timestamp: bigint, modelType: string, description: string, isActive: boolean }],
+      [[string, bigint, bigint, boolean, string, string, string, string, string, string, string, string, string, string] & {owner: string, timestamp: bigint, accuracy: bigint, isActive: boolean, modelHash: string, datasetHash: string, provenanceHash: string, modelName: string, modelVersion: string, trainingParams: string, ipfsCid: string, modelType: string, description: string, metadataURI: string }],
       'view'
     >;
 getFunction(nameOrSignature: 'ownerModels'): TypedContractMethod<
@@ -207,7 +207,7 @@ getFunction(nameOrSignature: 'ownerModels'): TypedContractMethod<
       'view'
     >;
 getFunction(nameOrSignature: 'registerModel'): TypedContractMethod<
-      [_modelName: string, _modelVersion: string, _modelHash: BytesLike, _datasetHash: BytesLike, _trainingParams: string, _accuracy: BigNumberish, _ipfsCid: string, _modelType: string, _description: string, ],
+      [_modelName: string, _modelVersion: string, _modelHash: BytesLike, _datasetHash: BytesLike, _trainingParams: string, _accuracy: BigNumberish, _ipfsCid: string, _modelType: string, _description: string, _provenanceHash: BytesLike, _metadataURI: string, ],
       [bigint],
       'nonpayable'
     >;
@@ -232,7 +232,7 @@ getEvent(key: 'ModelUpdated'): TypedContractEvent<ModelUpdatedEvent.InputTuple, 
       ModelDeactivated: TypedContractEvent<ModelDeactivatedEvent.InputTuple, ModelDeactivatedEvent.OutputTuple, ModelDeactivatedEvent.OutputObject>;
     
 
-      'ModelRegistered(uint256,string,bytes32,bytes32,address,uint256)': TypedContractEvent<ModelRegisteredEvent.InputTuple, ModelRegisteredEvent.OutputTuple, ModelRegisteredEvent.OutputObject>;
+      'ModelRegistered(uint256,string,bytes32,bytes32,bytes32,address,uint256)': TypedContractEvent<ModelRegisteredEvent.InputTuple, ModelRegisteredEvent.OutputTuple, ModelRegisteredEvent.OutputObject>;
       ModelRegistered: TypedContractEvent<ModelRegisteredEvent.InputTuple, ModelRegisteredEvent.OutputTuple, ModelRegisteredEvent.OutputObject>;
     
 

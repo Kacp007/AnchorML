@@ -6,6 +6,9 @@ const SAMPLE_HASH =
   "0xabcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890";
 const DATASET_HASH =
   "0x1111111111111111111111111111111111111111111111111111111111111111";
+const PROV_HASH =
+  "0x2222222222222222222222222222222222222222222222222222222222222222";
+const META_URI = "ipfs://manifest";
 
 async function deploy(contractName) {
   const { ethers } = await network.connect();
@@ -21,7 +24,7 @@ describe("AIModelRegistry", function () {
     const { instance } = await deploy("AIModelRegistry");
     const tx = await instance.registerModel(
       "TestModel", "1.0.0", SAMPLE_HASH, DATASET_HASH,
-      '{"epochs":10}', 9500, "", "CNN", "A test model"
+      '{"epochs":10}', 9500, "", "CNN", "A test model", PROV_HASH, META_URI
     );
     await tx.wait();
     expect(await instance.modelCount()).to.equal(1);
@@ -31,7 +34,7 @@ describe("AIModelRegistry", function () {
     const { instance } = await deploy("AIModelRegistry");
     await (await instance.registerModel(
       "TestModel", "1.0.0", SAMPLE_HASH, DATASET_HASH,
-      '{"epochs":10}', 9500, "QmTest", "Transformer", "desc"
+      '{"epochs":10}', 9500, "QmTest", "Transformer", "desc", PROV_HASH, META_URI
     )).wait();
 
     const m = await instance.getModel(1);
@@ -42,13 +45,15 @@ describe("AIModelRegistry", function () {
     expect(m.accuracy).to.equal(9500);
     expect(m.ipfsCid).to.equal("QmTest");
     expect(m.isActive).to.equal(true);
+    expect(m.provenanceHash).to.equal(PROV_HASH);
+    expect(m.metadataURI).to.equal(META_URI);
   });
 
   it("should reject empty model name", async function () {
     const { instance } = await deploy("AIModelRegistry");
     await expect(
       instance.registerModel("", "1.0.0", SAMPLE_HASH, DATASET_HASH,
-        "{}", 0, "", "CNN", "")
+        "{}", 0, "", "CNN", "", PROV_HASH, META_URI)
     ).to.be.revertedWith("Model name cannot be empty");
   });
 
@@ -56,14 +61,14 @@ describe("AIModelRegistry", function () {
     const { instance, ethers } = await deploy("AIModelRegistry");
     await expect(
       instance.registerModel("M", "1.0.0", ethers.ZeroHash, DATASET_HASH,
-        "{}", 0, "", "CNN", "")
+        "{}", 0, "", "CNN", "", PROV_HASH, META_URI)
     ).to.be.revertedWith("Model hash cannot be empty");
   });
 
   it("should deactivate a model (owner only)", async function () {
     const { instance } = await deploy("AIModelRegistry");
     await (await instance.registerModel(
-      "M", "1.0", SAMPLE_HASH, DATASET_HASH, "{}", 0, "", "CNN", ""
+      "M", "1.0", SAMPLE_HASH, DATASET_HASH, "{}", 0, "", "CNN", "", PROV_HASH, META_URI
     )).wait();
 
     await (await instance.deactivateModel(1)).wait();
@@ -75,7 +80,7 @@ describe("AIModelRegistry", function () {
     const { instance, ethers } = await deploy("AIModelRegistry");
     const [, other] = await ethers.getSigners();
     await (await instance.registerModel(
-      "M", "1.0", SAMPLE_HASH, DATASET_HASH, "{}", 0, "", "CNN", ""
+      "M", "1.0", SAMPLE_HASH, DATASET_HASH, "{}", 0, "", "CNN", "", PROV_HASH, META_URI
     )).wait();
 
     await expect(
@@ -86,7 +91,7 @@ describe("AIModelRegistry", function () {
   it("should verify model hash", async function () {
     const { instance } = await deploy("AIModelRegistry");
     await (await instance.registerModel(
-      "M", "1.0", SAMPLE_HASH, DATASET_HASH, "{}", 0, "", "CNN", ""
+      "M", "1.0", SAMPLE_HASH, DATASET_HASH, "{}", 0, "", "CNN", "", PROV_HASH, META_URI
     )).wait();
 
     expect(await instance.verifyModelHash(1, SAMPLE_HASH)).to.equal(true);
@@ -97,10 +102,10 @@ describe("AIModelRegistry", function () {
     const { instance, ethers } = await deploy("AIModelRegistry");
     const [owner] = await ethers.getSigners();
     await (await instance.registerModel(
-      "A", "1.0", SAMPLE_HASH, DATASET_HASH, "{}", 0, "", "CNN", ""
+      "A", "1.0", SAMPLE_HASH, DATASET_HASH, "{}", 0, "", "CNN", "", PROV_HASH, META_URI
     )).wait();
     await (await instance.registerModel(
-      "B", "2.0", SAMPLE_HASH, DATASET_HASH, "{}", 0, "", "RNN", ""
+      "B", "2.0", SAMPLE_HASH, DATASET_HASH, "{}", 0, "", "RNN", "", PROV_HASH, META_URI
     )).wait();
 
     const ids = await instance.getModelsByOwner(owner.address);
@@ -110,10 +115,12 @@ describe("AIModelRegistry", function () {
 
 // ── ModelAudit ────────────────────────────────────────────────────────────────
 describe("ModelAudit", function () {
+  const RPT_HASH = "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+
   it("should record an audit", async function () {
     const { instance } = await deploy("ModelAudit");
     await (await instance.recordAudit(
-      1, "bias", "No bias detected", 95, "rptHash", true
+      1, "bias", "No bias detected", 95, RPT_HASH, true
     )).wait();
     expect(await instance.auditCount()).to.equal(1);
   });
@@ -121,7 +128,7 @@ describe("ModelAudit", function () {
   it("should return correct audit data", async function () {
     const { instance } = await deploy("ModelAudit");
     await (await instance.recordAudit(
-      1, "performance", "Fast", 88, "rptHash", true
+      1, "performance", "Fast", 88, RPT_HASH, true
     )).wait();
 
     const a = await instance.getAudit(1);
@@ -134,14 +141,14 @@ describe("ModelAudit", function () {
   it("should reject score > 100", async function () {
     const { instance } = await deploy("ModelAudit");
     await expect(
-      instance.recordAudit(1, "bias", "ok", 101, "hash", true)
+      instance.recordAudit(1, "bias", "ok", 101, RPT_HASH, true)
     ).to.be.revertedWith("Score must be between 0 and 100");
   });
 
   it("should allow only auditor to update", async function () {
     const { instance, ethers } = await deploy("ModelAudit");
     const [, other] = await ethers.getSigners();
-    await (await instance.recordAudit(1, "bias", "ok", 90, "h", true)).wait();
+    await (await instance.recordAudit(1, "bias", "ok", 90, RPT_HASH, true)).wait();
 
     await expect(
       instance.connect(other).updateAudit(1, "new result", 80)
@@ -155,8 +162,8 @@ describe("ModelAudit", function () {
 
   it("should compute average score", async function () {
     const { instance } = await deploy("ModelAudit");
-    await (await instance.recordAudit(1, "a", "r", 80, "h", true)).wait();
-    await (await instance.recordAudit(1, "b", "r", 100, "h", true)).wait();
+    await (await instance.recordAudit(1, "a", "r", 80, RPT_HASH, true)).wait();
+    await (await instance.recordAudit(1, "b", "r", 100, RPT_HASH, true)).wait();
     expect(await instance.getAverageScore(1)).to.equal(90);
   });
 });
@@ -170,46 +177,46 @@ describe("InferenceStore", function () {
 
   it("should store a record and increment count", async function () {
     const { instance } = await deploy("InferenceStore");
-    await (await instance.storeRecord("model-1", INPUT_HASH, OUTPUT_HASH)).wait();
+    await (await instance.storeRecord(1, INPUT_HASH, OUTPUT_HASH)).wait();
     expect(await instance.recordCount()).to.equal(1);
   });
 
   it("should return correct record data", async function () {
     const { instance, ethers } = await deploy("InferenceStore");
     const [user] = await ethers.getSigners();
-    await (await instance.storeRecord("model-1", INPUT_HASH, OUTPUT_HASH)).wait();
+    await (await instance.storeRecord(1, INPUT_HASH, OUTPUT_HASH)).wait();
 
     const r = await instance.getRecord(1);
     expect(r.user).to.equal(user.address);
     expect(r.inputHash).to.equal(INPUT_HASH);
     expect(r.outputHash).to.equal(OUTPUT_HASH);
-    expect(r.modelId).to.equal("model-1");
+    expect(r.modelId).to.equal(1);
   });
 
   it("should reject empty input hash", async function () {
     const { instance, ethers } = await deploy("InferenceStore");
     await expect(
-      instance.storeRecord("m", ethers.ZeroHash, OUTPUT_HASH)
+      instance.storeRecord(1, ethers.ZeroHash, OUTPUT_HASH)
     ).to.be.revertedWith("Input hash cannot be empty");
   });
 
   it("should reject empty output hash", async function () {
     const { instance, ethers } = await deploy("InferenceStore");
     await expect(
-      instance.storeRecord("m", INPUT_HASH, ethers.ZeroHash)
+      instance.storeRecord(1, INPUT_HASH, ethers.ZeroHash)
     ).to.be.revertedWith("Output hash cannot be empty");
   });
 
   it("should reject empty model ID", async function () {
     const { instance } = await deploy("InferenceStore");
     await expect(
-      instance.storeRecord("", INPUT_HASH, OUTPUT_HASH)
+      instance.storeRecord(0, INPUT_HASH, OUTPUT_HASH)
     ).to.be.revertedWith("Model ID cannot be empty");
   });
 
   it("should verify matching hashes", async function () {
     const { instance } = await deploy("InferenceStore");
-    await (await instance.storeRecord("m", INPUT_HASH, OUTPUT_HASH)).wait();
+    await (await instance.storeRecord(1, INPUT_HASH, OUTPUT_HASH)).wait();
 
     expect(await instance.verifyRecord(1, INPUT_HASH, OUTPUT_HASH)).to.equal(true);
     expect(await instance.verifyRecord(1, OUTPUT_HASH, INPUT_HASH)).to.equal(false);
@@ -218,8 +225,8 @@ describe("InferenceStore", function () {
   it("should track records by user", async function () {
     const { instance, ethers } = await deploy("InferenceStore");
     const [user, other] = await ethers.getSigners();
-    await (await instance.storeRecord("m1", INPUT_HASH, OUTPUT_HASH)).wait();
-    await (await instance.storeRecord("m2", INPUT_HASH, OUTPUT_HASH)).wait();
+    await (await instance.storeRecord(1, INPUT_HASH, OUTPUT_HASH)).wait();
+    await (await instance.storeRecord(2, INPUT_HASH, OUTPUT_HASH)).wait();
 
     const ids = await instance.getRecordsByUser(user.address);
     expect(ids.length).to.equal(2);
@@ -230,8 +237,8 @@ describe("InferenceStore", function () {
 
   it("should emit RecordStored event", async function () {
     const { instance } = await deploy("InferenceStore");
-    await expect(instance.storeRecord("m1", INPUT_HASH, OUTPUT_HASH))
+    await expect(instance.storeRecord(1, INPUT_HASH, OUTPUT_HASH))
       .to.emit(instance, "RecordStored")
-      .withArgs(1, await (await (await network.connect()).ethers.getSigners())[0].getAddress(), "m1", INPUT_HASH, OUTPUT_HASH, (v) => v > 0n);
+      .withArgs(1, await (await (await network.connect()).ethers.getSigners())[0].getAddress(), 1, INPUT_HASH, OUTPUT_HASH, (v) => v > 0n);
   });
 });

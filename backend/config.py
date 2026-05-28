@@ -1,53 +1,5 @@
-"""
-Centralised configuration loaded from environment / .env file.
-"""
+"""Backward-compatible shim. The real implementation lives in ``core.config``."""
 
-import os
-from pathlib import Path
-from dotenv import load_dotenv
+from core.config import Config
 
-_PROJECT_ROOT = Path(__file__).resolve().parent.parent
-
-load_dotenv(_PROJECT_ROOT / ".env")
-
-
-class Config:
-    PROJECT_ROOT: Path = _PROJECT_ROOT
-
-    # Blockchain
-    RPC_URL: str = os.getenv("RPC_URL", "http://127.0.0.1:8545")
-    PRIVATE_KEY: str = os.getenv(
-        "PRIVATE_KEY",
-        "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",  # Hardhat account #0
-    )
-    CHAIN_ID: int = int(os.getenv("CHAIN_ID", "1337"))
-
-    # Contract addresses (populated after deployment via deployed_addresses.json)
-    REGISTRY_ADDRESS: str = os.getenv("REGISTRY_ADDRESS", "")
-    AUDIT_ADDRESS: str = os.getenv("AUDIT_ADDRESS", "")
-    INFERENCE_ADDRESS: str = os.getenv("INFERENCE_ADDRESS", "")
-
-    # AI / ML
-    HUGGINGFACE_TOKEN: str = os.getenv("HUGGINGFACE_TOKEN", "")
-    OPENAI_API_KEY: str = os.getenv("OPENAI_API_KEY", "")
-
-    # Paths
-    MODELS_DIR: str = os.getenv("MODELS_DIR", str(_PROJECT_ROOT / "models"))
-    ARTIFACTS_DIR: Path = _PROJECT_ROOT / "artifacts"
-
-    @classmethod
-    def load_deployed_addresses(cls) -> None:
-        """Read contract addresses from deployed_addresses.json when available."""
-        import json
-
-        path = cls.PROJECT_ROOT / "deployed_addresses.json"
-        if not path.exists():
-            return
-        with open(path) as f:
-            data = json.load(f)
-        cls.REGISTRY_ADDRESS = cls.REGISTRY_ADDRESS or data.get("AIModelRegistry", "")
-        cls.AUDIT_ADDRESS = cls.AUDIT_ADDRESS or data.get("ModelAudit", "")
-        cls.INFERENCE_ADDRESS = cls.INFERENCE_ADDRESS or data.get("InferenceStore", "")
-
-
-Config.load_deployed_addresses()
+__all__ = ["Config"]

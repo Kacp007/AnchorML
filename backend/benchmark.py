@@ -1,17 +1,18 @@
 """
 Benchmark
 Measures performance of the major subsystems: hashing, blockchain
-transactions, AI inference, and the full end-to-end pipeline.
+transactions (latency + gas), AI inference, and the full end-to-end pipeline.
+Also records the hardware/software environment so results are reproducible.
 """
 
-import hashlib
 import logging
 import os
 import statistics
-import tempfile
 import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
+
+from core.hashing import sha256_bytes, sha256_text
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +22,8 @@ class BenchmarkResult:
     name: str
     iterations: int
     times_ms: List[float]
+    gas_used: List[int] = field(default_factory=list)
+    tx_cost_wei: List[int] = field(default_factory=list)
     extra: Dict = field(default_factory=dict)
 
     @property
@@ -33,11 +36,11 @@ class BenchmarkResult:
 
     @property
     def p95_ms(self) -> float:
-        return self._percentile(95)
+        return self._percentile(self.times_ms, 95)
 
     @property
     def p99_ms(self) -> float:
-        return self._percentile(99)
+        return self._percentile(self.times_ms, 99)
 
     @property
     def min_ms(self) -> float:
@@ -51,16 +54,24 @@ class BenchmarkResult:
     def total_s(self) -> float:
         return sum(self.times_ms) / 1000.0
 
-    def _percentile(self, p: int) -> float:
-        if not self.times_ms:
+    @property
+    def avg_gas(self) -> float:
+        return statistics.mean(self.gas_used) if self.gas_used else 0.0
+
+    @property
+    def avg_cost_gwei(self) -> float:
+        return (statistics.mean(self.tx_cost_wei) / 1e9) if self.tx_cost_wei else 0.0
+
+    @staticmethod
+    def _percentile(values: List[float], p: int) -> float:
+        if not values:
             return 0.0
-        sorted_t = sorted(self.times_ms)
-        idx = int(len(sorted_t) * p / 100)
-        idx = min(idx, len(sorted_t) - 1)
+        sorted_t = sorted(values)
+        idx = min(int(len(sorted_t) * p / 100), len(sorted_t) - 1)
         return sorted_t[idx]
 
     def as_dict(self) -> Dict:
-        return {
+        data = {
             "name": self.name,
             "iterations": self.iterations,
             "avg_ms": round(self.avg_ms, 3),
@@ -72,6 +83,21 @@ class BenchmarkResult:
             "total_s": round(self.total_s, 3),
             **self.extra,
         }
+        if self.gas_used:
+            data.update({
+                "avg_gas": round(self.avg_gas, 1),
+                "min_gas": min(self.gas_used),
+                "max_gas": max(self.gas_used),
+                "avg_cost_gwei": round(self.avg_cost_gwei, 6),
+            })
+        return data
+
+
+def capture_hardware() -> Dict:
+    """Snapshot of the host used to produce the benchmark numbers."""
+    from provenance.schema import capture_environment
+
+    return capture_environment().to_dict()
 
 
 class Benchmark:
@@ -92,7 +118,7 @@ class Benchmark:
     # ------------------------------------------------------------------
 
     def bench_hashing(self, file_sizes_kb: Optional[List[int]] = None) -> List[BenchmarkResult]:
-        """Measure SHA-256 throughput for various file sizes."""
+        """Measure SHA-256 throughput for various data sizes."""
         if file_sizes_kb is None:
             file_sizes_kb = [1, 10, 100, 1024, 10240]
 
@@ -102,7 +128,7 @@ class Benchmark:
             times = []
             for _ in range(self.iterations):
                 t0 = time.perf_counter()
-                hashlib.sha256(data).hexdigest()
+                sha256_bytes(data)
                 times.append((time.perf_counter() - t0) * 1000)
             results.append(BenchmarkResult(
                 name=f"hash_{size_kb}kb",
@@ -113,23 +139,64 @@ class Benchmark:
         return results
 
     def bench_blockchain_store(self) -> BenchmarkResult:
-        """Measure storeRecord transaction latency on InferenceStore."""
+        """Measure storeRecord latency + gas on InferenceStore."""
         if not self._bc:
             raise RuntimeError("Blockchain service required for this benchmark")
 
-        times = []
-        dummy_in = hashlib.sha256(b"bench_input").hexdigest()
-        dummy_out = hashlib.sha256(b"bench_output").hexdigest()
+        times, gas, cost = [], [], []
+        dummy_in = sha256_text("bench_input")
+        dummy_out = sha256_text("bench_output")
 
-        for i in range(self.iterations):
+        for _ in range(self.iterations):
             t0 = time.perf_counter()
-            self._bc.store_inference(f"bench-{i}", dummy_in, dummy_out)
+            res = self._bc.store_inference(1, dummy_in, dummy_out)
             times.append((time.perf_counter() - t0) * 1000)
+            receipt = res.get("receipt")
+            if receipt is not None:
+                gas.append(receipt.gas_used)
+                cost.append(receipt.tx_cost_wei)
 
         return BenchmarkResult(
             name="blockchain_store",
             iterations=self.iterations,
             times_ms=times,
+            gas_used=gas,
+            tx_cost_wei=cost,
+        )
+
+    def bench_blockchain_register(self) -> BenchmarkResult:
+        """Measure registerModel latency + gas on AIModelRegistry."""
+        if not self._bc:
+            raise RuntimeError("Blockchain service required for this benchmark")
+
+        times, gas, cost = [], [], []
+        h = sha256_text("bench_model")
+        for i in range(self.iterations):
+            t0 = time.perf_counter()
+            res = self._bc.register_model(
+                model_name=f"bench_{i}",
+                model_version="1.0.0",
+                model_hash=h,
+                dataset_hash=sha256_text("bench_data"),
+                training_params="{}",
+                accuracy=9000,
+                model_type="benchmark",
+                description="benchmark",
+                provenance_hash=sha256_text("bench_manifest"),
+                metadata_uri="bench://manifest",
+            )
+            times.append((time.perf_counter() - t0) * 1000)
+            receipt = res.get("receipt")
+            if receipt is not None:
+                gas.append(receipt.gas_used)
+                cost.append(receipt.tx_cost_wei)
+
+        return BenchmarkResult(
+            name="blockchain_register",
+            iterations=self.iterations,
+            times_ms=times,
+            gas_used=gas,
+            tx_cost_wei=cost,
         )
 
     def bench_blockchain_read(self) -> BenchmarkResult:
@@ -139,10 +206,8 @@ class Benchmark:
 
         count = self._bc.get_inference_count()
         if count == 0:
-            dummy_in = hashlib.sha256(b"bench").hexdigest()
-            dummy_out = hashlib.sha256(b"bench").hexdigest()
-            self._bc.store_inference("bench", dummy_in, dummy_out)
-            count = 1
+            dummy = sha256_text("bench")
+            self._bc.store_inference(1, dummy, dummy)
 
         times = []
         for _ in range(self.iterations):
@@ -176,9 +241,7 @@ class Benchmark:
     def bench_e2e(self, query: str = "Can I get a loan?") -> BenchmarkResult:
         """Full pipeline: inference -> hash -> blockchain store."""
         if not self._inf or not self._bc:
-            raise RuntimeError(
-                "Both inference and blockchain services required"
-            )
+            raise RuntimeError("Both inference and blockchain services required")
 
         times = []
         for _ in range(self.iterations):
@@ -193,27 +256,35 @@ class Benchmark:
         )
 
     def bench_scalability(self, batch_sizes: Optional[List[int]] = None) -> List[BenchmarkResult]:
-        """Store N records in sequence, measuring total time per batch size."""
+        """Store N records in sequence, measuring total time + gas per batch."""
         if not self._bc:
             raise RuntimeError("Blockchain service required for this benchmark")
 
         if batch_sizes is None:
             batch_sizes = [1, 5, 10, 25, 50]
 
-        dummy_in = hashlib.sha256(b"scale_in").hexdigest()
-        dummy_out = hashlib.sha256(b"scale_out").hexdigest()
+        dummy_in = sha256_text("scale_in")
+        dummy_out = sha256_text("scale_out")
 
         results = []
         for n in batch_sizes:
+            total_gas = 0
             t0 = time.perf_counter()
-            for i in range(n):
-                self._bc.store_inference(f"scale-{n}-{i}", dummy_in, dummy_out)
+            for _ in range(n):
+                res = self._bc.store_inference(1, dummy_in, dummy_out)
+                receipt = res.get("receipt")
+                if receipt is not None:
+                    total_gas += receipt.gas_used
             total = (time.perf_counter() - t0) * 1000
             results.append(BenchmarkResult(
                 name=f"scalability_{n}",
                 iterations=n,
                 times_ms=[total],
-                extra={"batch_size": n, "total_ms": round(total, 3)},
+                extra={
+                    "batch_size": n,
+                    "total_ms": round(total, 3),
+                    "total_gas": total_gas,
+                },
             ))
         return results
 
@@ -223,11 +294,12 @@ class Benchmark:
 
     def run_all(self) -> Dict[str, List[Dict]]:
         """Execute every available benchmark and return a summary dict."""
-        summary: Dict[str, List[Dict]] = {}
+        summary: Dict[str, List[Dict]] = {"hardware": [capture_hardware()]}
 
         summary["hashing"] = [r.as_dict() for r in self.bench_hashing()]
 
         if self._bc:
+            summary["blockchain_register"] = [self.bench_blockchain_register().as_dict()]
             summary["blockchain_store"] = [self.bench_blockchain_store().as_dict()]
             summary["blockchain_read"] = [self.bench_blockchain_read().as_dict()]
             summary["scalability"] = [r.as_dict() for r in self.bench_scalability()]

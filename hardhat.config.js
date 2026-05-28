@@ -6,6 +6,8 @@ export default defineConfig({
   solidity: {
     version: "0.8.19",
     settings: {
+      // viaIR avoids "stack too deep" now that getModel returns many fields.
+      viaIR: true,
       optimizer: {
         enabled: true,
         runs: 200

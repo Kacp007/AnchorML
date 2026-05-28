@@ -11,10 +11,10 @@ contract InferenceStore {
 
     struct InferenceRecord {
         address user;
+        uint64 timestamp;
+        uint256 modelId;
         bytes32 inputHash;
         bytes32 outputHash;
-        uint256 timestamp;
-        string modelId;
     }
 
     mapping(uint256 => InferenceRecord) public records;
@@ -25,7 +25,7 @@ contract InferenceStore {
     event RecordStored(
         uint256 indexed recordId,
         address indexed user,
-        string modelId,
+        uint256 modelId,
         bytes32 inputHash,
         bytes32 outputHash,
         uint256 timestamp
@@ -38,23 +38,23 @@ contract InferenceStore {
      * @param _outputHash SHA-256 hash of the model response
      */
     function storeRecord(
-        string memory _modelId,
+        uint256 _modelId,
         bytes32 _inputHash,
         bytes32 _outputHash
     ) public returns (uint256) {
         require(_inputHash != bytes32(0), "Input hash cannot be empty");
         require(_outputHash != bytes32(0), "Output hash cannot be empty");
-        require(bytes(_modelId).length > 0, "Model ID cannot be empty");
+        require(_modelId > 0, "Model ID cannot be empty");
 
         recordCount++;
         uint256 recordId = recordCount;
 
         records[recordId] = InferenceRecord({
             user: msg.sender,
+            timestamp: uint64(block.timestamp),
+            modelId: _modelId,
             inputHash: _inputHash,
-            outputHash: _outputHash,
-            timestamp: block.timestamp,
-            modelId: _modelId
+            outputHash: _outputHash
         });
 
         userRecords[msg.sender].push(recordId);
@@ -76,27 +76,20 @@ contract InferenceStore {
      */
     function getRecord(uint256 _recordId) public view returns (
         address user,
+        uint64 timestamp,
+        uint256 modelId,
         bytes32 inputHash,
-        bytes32 outputHash,
-        uint256 timestamp,
-        string memory modelId
+        bytes32 outputHash
     ) {
         require(_recordId > 0 && _recordId <= recordCount, "Invalid record ID");
         InferenceRecord memory r = records[_recordId];
-        return (r.user, r.inputHash, r.outputHash, r.timestamp, r.modelId);
+        return (r.user, r.timestamp, r.modelId, r.inputHash, r.outputHash);
     }
 
-    /**
-     * @dev Get all record IDs belonging to a user.
-     */
     function getRecordsByUser(address _user) public view returns (uint256[] memory) {
         return userRecords[_user];
     }
 
-    /**
-     * @dev Verify that the supplied hashes match what was stored on-chain.
-     *      Returns true only if both input and output hashes match.
-     */
     function verifyRecord(
         uint256 _recordId,
         bytes32 _inputHash,

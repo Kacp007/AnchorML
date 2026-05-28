@@ -14,8 +14,8 @@ import click
 from blockchain_service import BlockchainService
 from config import Config
 from hash_calculator import HashCalculator
-from inference_service import InferenceService
-from trainer import Trainer
+from inference import InferenceService
+from training import TrainingService, list_trainers, get_trainer_class
 
 
 def _setup_logging(verbose: bool) -> None:
@@ -31,6 +31,21 @@ def _bc() -> BlockchainService:
     return BlockchainService()
 
 
+def _parse_params(raw: tuple) -> dict:
+    """Turn ``("C=0.5", "max_features=3000")`` into ``{"C": 0.5, "max_features": 3000}``."""
+    parsed = {}
+    for item in raw:
+        if "=" not in item:
+            raise click.BadParameter(f"Expected KEY=VALUE, got: {item}")
+        key, val = item.split("=", 1)
+        try:
+            val = json.loads(val)
+        except json.JSONDecodeError:
+            pass
+        parsed[key.strip()] = val
+    return parsed
+
+
 @click.group()
 @click.option("-v", "--verbose", is_flag=True, help="Enable debug logging")
 def cli(verbose: bool):
@@ -42,57 +57,74 @@ def cli(verbose: bool):
 # train
 # ------------------------------------------------------------------
 @cli.command()
-@click.option("--backend", type=click.Choice(["sklearn", "huggingface"]), default="sklearn")
+@click.option("--backend", default="sklearn/LogisticRegression",
+              help="Trainer key (run `list-trainers` to see all)")
 @click.option("--dataset", default="imdb", help="Hugging Face dataset name")
 @click.option("--max-samples", default=2000, type=int)
 @click.option("--model-name", default="text_clf")
 @click.option("--model-version", default="1.0.0")
 @click.option("--register/--no-register", default=True, help="Register on blockchain after training")
-def train(backend, dataset, max_samples, model_name, model_version, register):
-    """Train a model and optionally register it on-chain."""
-    t = Trainer(models_dir=Config.MODELS_DIR)
+@click.option("--push-hub/--no-push-hub", default=False, help="Push the model to the Hugging Face Hub")
+@click.option("--hub-repo", default=None, help="Target Hub repo id (e.g. user/model)")
+@click.option("--param", "-p", multiple=True, help="Extra hyper-param KEY=VALUE (repeatable)")
+def train(backend, dataset, max_samples, model_name, model_version, register, push_hub, hub_repo, param):
+    """Train a model, build provenance, and optionally register it on-chain."""
+    extra = _parse_params(param)
+    if push_hub:
+        extra.update({"push_to_hub": True, "hub_repo_id": hub_repo})
 
-    if backend == "sklearn":
-        result = t.train_sklearn(
-            dataset_name=dataset,
-            max_samples=max_samples,
-            model_name=model_name,
-            model_version=model_version,
-        )
-    else:
-        result = t.train_huggingface(
-            dataset_name=dataset,
-            max_samples=max_samples,
-            model_name=model_name,
-            model_version=model_version,
-        )
+    svc = TrainingService(blockchain_service=_bc() if register else None)
+    outcome = svc.train_and_register(
+        backend=backend,
+        register=register,
+        description=f"Trained on {dataset} ({max_samples} samples)",
+        dataset_name=dataset,
+        max_samples=max_samples,
+        model_name=model_name,
+        model_version=model_version,
+        **extra,
+    )
 
+    result = outcome.training
     click.echo(f"Model saved to: {result.model_path}")
+    click.echo(f"Artifact URI:   {result.artifact_uri}")
     click.echo(f"Model hash:     {result.model_hash}")
     click.echo(f"Dataset hash:   {result.dataset_hash}")
+    click.echo(f"Task / fw:      {result.task_type} / {result.framework}")
     click.echo(f"Accuracy:       {result.accuracy:.4f}")
     click.echo(f"F1:             {result.f1:.4f}")
 
-    if register:
-        bc = _bc()
-        res = bc.register_model(
-            model_name=result.model_name,
-            model_version=result.model_version,
-            model_hash=result.model_hash,
-            dataset_hash=result.dataset_hash,
-            training_params=json.dumps(result.training_params),
-            accuracy=int(result.accuracy * 10000),
-            model_type=result.model_type,
-            description=f"Trained on {dataset} ({max_samples} samples)",
-        )
-        click.echo(f"Registered on-chain  model_id={res['model_id']}  tx={res['tx_hash']}")
+    reg = outcome.registration
+    if reg:
+        click.echo(f"Provenance hash: {reg.provenance_hash}")
+        click.echo(f"Manifest:        {reg.manifest_path}")
+        if reg.model_id is not None:
+            gas = reg.gas.get("gas_used") if reg.gas else "n/a"
+            click.echo(f"Registered on-chain  model_id={reg.model_id}  tx={reg.tx_hash}  gas={gas}")
+
+
+# ------------------------------------------------------------------
+# list-trainers
+# ------------------------------------------------------------------
+@cli.command("list-trainers")
+def cmd_list_trainers():
+    """Show all available training backends."""
+    keys = list_trainers()
+    click.echo(f"{len(keys)} training backends available:\n")
+    for key in keys:
+        cls = get_trainer_class(key)
+        defaults = cls(models_dir=Config.MODELS_DIR).default_params
+        click.echo(f"  {key}")
+        for k, v in defaults.items():
+            click.echo(f"    {k} = {v}")
+        click.echo()
 
 
 # ------------------------------------------------------------------
 # infer
 # ------------------------------------------------------------------
 @cli.command()
-@click.option("--model-id", default="local-hf", help="Model identifier for the blockchain record")
+@click.option("--model-id", type=int, default=1, help="Numeric on-chain model ID (uint256)")
 @click.option("--query", "-q", required=True, help="Question / input text")
 @click.option("--backend", type=click.Choice(["huggingface", "openai"]), default="huggingface")
 @click.option("--store/--no-store", default=True, help="Store record on blockchain")
@@ -199,13 +231,23 @@ def benchmark(iterations, output):
 
     for category, entries in results.items():
         click.echo(f"\n--- {category} ---")
-        for entry in entries:
+        if category == "hardware":
+            hw = entries[0]
             click.echo(
-                f"  {entry['name']:30s}  "
-                f"avg={entry['avg_ms']:8.2f}ms  "
-                f"p95={entry['p95_ms']:8.2f}ms  "
-                f"p99={entry['p99_ms']:8.2f}ms"
+                f"  cpu={hw.get('cpu', '?')}  cores={hw.get('cpu_cores')}  "
+                f"ram={hw.get('ram_gb')}GB  gpu={hw.get('gpu') or 'none'}"
             )
+            continue
+        for entry in entries:
+            line = (
+                f"  {entry['name']:24s}  "
+                f"avg={entry.get('avg_ms', 0):8.2f}ms  "
+                f"p95={entry.get('p95_ms', 0):8.2f}ms  "
+                f"p99={entry.get('p99_ms', 0):8.2f}ms"
+            )
+            if "avg_gas" in entry:
+                line += f"  gas={entry['avg_gas']:>10.0f}  cost={entry['avg_cost_gwei']:.4f}gwei"
+            click.echo(line)
 
     if output:
         with open(output, "w") as f:

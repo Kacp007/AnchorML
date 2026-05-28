@@ -8,14 +8,14 @@ pragma solidity ^0.8.0;
 contract ModelAudit {
     
     struct AuditRecord {
-        uint256 modelId;
         address auditor;
-        uint256 timestamp;
+        uint64 timestamp;
+        uint8 score;
+        bool isPassed;
+        uint256 modelId;
+        bytes32 reportHash;
         string auditType;
         string result;
-        uint256 score;
-        string reportHash;
-        bool isPassed;
     }
     
     // Mapping from audit ID to AuditRecord
@@ -60,8 +60,8 @@ contract ModelAudit {
         uint256 _modelId,
         string memory _auditType,
         string memory _result,
-        uint256 _score,
-        string memory _reportHash,
+        uint8 _score,
+        bytes32 _reportHash,
         bool _isPassed
     ) public returns (uint256) {
         require(_modelId > 0, "Invalid model ID");
@@ -72,14 +72,14 @@ contract ModelAudit {
         uint256 auditId = auditCount;
         
         audits[auditId] = AuditRecord({
-            modelId: _modelId,
             auditor: msg.sender,
-            timestamp: block.timestamp,
-            auditType: _auditType,
-            result: _result,
+            timestamp: uint64(block.timestamp),
             score: _score,
+            isPassed: _isPassed,
+            modelId: _modelId,
             reportHash: _reportHash,
-            isPassed: _isPassed
+            auditType: _auditType,
+            result: _result
         });
         
         modelAudits[_modelId].push(auditId);
@@ -102,27 +102,27 @@ contract ModelAudit {
      * @param _auditId ID of the audit
      */
     function getAudit(uint256 _auditId) public view returns (
-        uint256 modelId,
         address auditor,
-        uint256 timestamp,
+        uint64 timestamp,
+        uint8 score,
+        bool isPassed,
+        uint256 modelId,
+        bytes32 reportHash,
         string memory auditType,
-        string memory result,
-        uint256 score,
-        string memory reportHash,
-        bool isPassed
+        string memory result
     ) {
         require(_auditId > 0 && _auditId <= auditCount, "Invalid audit ID");
         AuditRecord memory audit = audits[_auditId];
         
         return (
-            audit.modelId,
             audit.auditor,
             audit.timestamp,
-            audit.auditType,
-            audit.result,
             audit.score,
+            audit.isPassed,
+            audit.modelId,
             audit.reportHash,
-            audit.isPassed
+            audit.auditType,
+            audit.result
         );
     }
     
@@ -151,7 +151,7 @@ contract ModelAudit {
     function updateAudit(
         uint256 _auditId,
         string memory _result,
-        uint256 _score
+        uint8 _score
     ) public {
         require(_auditId > 0 && _auditId <= auditCount, "Invalid audit ID");
         require(audits[_auditId].auditor == msg.sender, "Only auditor can update");

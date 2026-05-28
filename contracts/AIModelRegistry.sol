@@ -10,18 +10,20 @@ pragma solidity ^0.8.0;
 contract AIModelRegistry {
 
     struct AIModel {
-        string modelName;
-        string modelVersion;
+        address owner;
+        uint64 timestamp;
+        uint32 accuracy;       // scaled x100, e.g. 9500 = 95.00%
+        bool isActive;
         bytes32 modelHash;
         bytes32 datasetHash;
+        bytes32 provenanceHash; // SHA-256 of the off-chain provenance manifest
+        string modelName;
+        string modelVersion;
         string trainingParams;
-        uint256 accuracy;       // scaled x100, e.g. 9500 = 95.00%
         string ipfsCid;
-        address owner;
-        uint256 timestamp;
         string modelType;
         string description;
-        bool isActive;
+        string metadataURI;     // pointer to the full provenance manifest
     }
 
     mapping(uint256 => AIModel) public models;
@@ -33,6 +35,7 @@ contract AIModelRegistry {
         string modelName,
         bytes32 modelHash,
         bytes32 datasetHash,
+        bytes32 provenanceHash,
         address indexed owner,
         uint256 timestamp
     );
@@ -58,10 +61,12 @@ contract AIModelRegistry {
         bytes32 _modelHash,
         bytes32 _datasetHash,
         string memory _trainingParams,
-        uint256 _accuracy,
+        uint32 _accuracy,
         string memory _ipfsCid,
         string memory _modelType,
-        string memory _description
+        string memory _description,
+        bytes32 _provenanceHash,
+        string memory _metadataURI
     ) public returns (uint256) {
         require(bytes(_modelName).length > 0, "Model name cannot be empty");
         require(_modelHash != bytes32(0), "Model hash cannot be empty");
@@ -70,18 +75,20 @@ contract AIModelRegistry {
         uint256 modelId = modelCount;
 
         models[modelId] = AIModel({
-            modelName: _modelName,
-            modelVersion: _modelVersion,
+            owner: msg.sender,
+            timestamp: uint64(block.timestamp),
+            accuracy: _accuracy,
+            isActive: true,
             modelHash: _modelHash,
             datasetHash: _datasetHash,
+            provenanceHash: _provenanceHash,
+            modelName: _modelName,
+            modelVersion: _modelVersion,
             trainingParams: _trainingParams,
-            accuracy: _accuracy,
             ipfsCid: _ipfsCid,
-            owner: msg.sender,
-            timestamp: block.timestamp,
             modelType: _modelType,
             description: _description,
-            isActive: true
+            metadataURI: _metadataURI
         });
 
         ownerModels[msg.sender].push(modelId);
@@ -91,6 +98,7 @@ contract AIModelRegistry {
             _modelName,
             _modelHash,
             _datasetHash,
+            _provenanceHash,
             msg.sender,
             block.timestamp
         );
@@ -102,25 +110,28 @@ contract AIModelRegistry {
      * @dev Get model details by ID.
      */
     function getModel(uint256 _modelId) public view returns (
-        string memory modelName,
-        string memory modelVersion,
+        address owner,
+        uint64 timestamp,
+        uint32 accuracy,
+        bool isActive,
         bytes32 modelHash,
         bytes32 datasetHash,
+        string memory modelName,
+        string memory modelVersion,
         string memory trainingParams,
-        uint256 accuracy,
         string memory ipfsCid,
-        address owner,
-        uint256 timestamp,
         string memory modelType,
         string memory description,
-        bool isActive
+        bytes32 provenanceHash,
+        string memory metadataURI
     ) {
         require(_modelId > 0 && _modelId <= modelCount, "Invalid model ID");
         AIModel memory m = models[_modelId];
         return (
-            m.modelName, m.modelVersion, m.modelHash,
-            m.datasetHash, m.trainingParams, m.accuracy, m.ipfsCid,
-            m.owner, m.timestamp, m.modelType, m.description, m.isActive
+            m.owner, m.timestamp, m.accuracy, m.isActive,
+            m.modelHash, m.datasetHash, m.modelName, m.modelVersion,
+            m.trainingParams, m.ipfsCid, m.modelType, m.description,
+            m.provenanceHash, m.metadataURI
         );
     }
 
