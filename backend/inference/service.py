@@ -7,9 +7,9 @@ import logging
 from pathlib import Path
 from typing import List, Optional
 
-from config import Config
-from hash_calculator import HashCalculator
-from inference.base import InferenceResult
+from core.config import Config
+from core.hashing import sha256_text
+from inference.base import InferenceResult, load_task_type
 from inference import registry as _reg
 
 logger = logging.getLogger(__name__)
@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 import inference.sklearn_backend  # noqa: F401
 import inference.huggingface_seq2seq  # noqa: F401
 import inference.huggingface_clf  # noqa: F401
+import inference.huggingface_causal_lm  # noqa: F401
 import inference.openai_backend  # noqa: F401
 
 
@@ -26,7 +27,6 @@ class InferenceService:
 
     def __init__(self, blockchain_service=None):
         self._blockchain = blockchain_service
-        self._hash = HashCalculator()
         self._backend_cache: dict = {}
 
     def run(
@@ -37,11 +37,14 @@ class InferenceService:
         store_on_chain: bool = True,
         hf_model_id: str = "google/flan-t5-small",
         local_model_path: str = "",
+        openai_model: Optional[str] = None,
     ) -> InferenceResult:
-        answer = self._dispatch(query, backend, hf_model_id, local_model_path)
+        answer = self._dispatch(
+            query, backend, hf_model_id, local_model_path, openai_model
+        )
 
-        input_hash = self._hash.compute_sha256_from_bytes(query.encode("utf-8"))
-        output_hash = self._hash.compute_sha256_from_bytes(answer.encode("utf-8"))
+        input_hash = sha256_text(query)
+        output_hash = sha256_text(answer)
 
         tx_hash = None
         record_id = None
@@ -64,8 +67,8 @@ class InferenceService:
     ) -> bool:
         if not self._blockchain:
             raise RuntimeError("Blockchain service not configured")
-        input_hash = self._hash.compute_sha256_from_bytes(original_query.encode("utf-8"))
-        output_hash = self._hash.compute_sha256_from_bytes(original_answer.encode("utf-8"))
+        input_hash = sha256_text(original_query)
+        output_hash = sha256_text(original_answer)
         return self._blockchain.verify_inference(record_id, input_hash, output_hash)
 
     @staticmethod
@@ -83,12 +86,19 @@ class InferenceService:
 
     # ------------------------------------------------------------------
 
-    def _dispatch(self, query: str, backend: str, hf_model_id: str, local_model_path: str) -> str:
+    def _dispatch(
+        self,
+        query: str,
+        backend: str,
+        hf_model_id: str,
+        local_model_path: str,
+        openai_model: Optional[str] = None,
+    ) -> str:
         if backend == "local":
             return self._infer_local(query, local_model_path)
 
         be = self._get_or_create_backend(backend)
-        return be.infer(query, hf_model_id=hf_model_id)
+        return be.infer(query, hf_model_id=hf_model_id, openai_model=openai_model)
 
     def _infer_local(self, query: str, model_path: str) -> str:
         path = Path(model_path)
@@ -98,13 +108,20 @@ class InferenceService:
             raise FileNotFoundError(f"Local model not found: {model_path}")
 
         if path.suffix == ".joblib":
-            be = self._get_or_create_backend("sklearn")
-        elif path.is_dir():
-            be = self._get_or_create_backend("huggingface_clf")
-        else:
+            return self._get_or_create_backend("sklearn").infer(query, model_path=str(path))
+
+        if not path.is_dir():
             raise ValueError(f"Unsupported model format: {path}")
 
-        return be.infer(query, model_path=str(path))
+        # Dispatch HF model directories by the task recorded at training time so
+        # seq2seq / causal-LM models are not mis-loaded as classifiers.
+        task = load_task_type(str(path))
+        if task == "text2text-generation":
+            return self._get_or_create_backend("huggingface").infer(query, model_path=str(path))
+        if task == "text-generation":
+            return self._get_or_create_backend("huggingface_causal").infer(query, model_path=str(path))
+        # Default (incl. classification models, which omit task_type in meta).
+        return self._get_or_create_backend("huggingface_clf").infer(query, model_path=str(path))
 
     def _get_or_create_backend(self, key: str):
         if key not in self._backend_cache:

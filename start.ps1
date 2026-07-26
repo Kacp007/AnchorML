@@ -17,14 +17,17 @@ function Write-Step($msg) { Write-Host "`n==> $msg" -ForegroundColor Cyan }
 function Write-OK($msg)   { Write-Host "    [OK] $msg" -ForegroundColor Green }
 function Write-Fail($msg) { Write-Host "    [FAIL] $msg" -ForegroundColor Red; exit 1 }
 
-function Wait-Port {
-    param([int]$Port, [int]$TimeoutSec = 30)
+function Wait-Rpc {
+    param(
+        [string]$Url = "http://127.0.0.1:8545",
+        [int]$TimeoutSec = 60
+    )
+    $body = '{"jsonrpc":"2.0","method":"eth_blockNumber","params":[],"id":1}'
     $deadline = (Get-Date).AddSeconds($TimeoutSec)
     while ((Get-Date) -lt $deadline) {
         try {
-            $tcp = [System.Net.Sockets.TcpClient]::new("127.0.0.1", $Port)
-            $tcp.Close()
-            return $true
+            $resp = Invoke-RestMethod -Uri $Url -Method Post -ContentType "application/json" -Body $body -TimeoutSec 3
+            if ($null -ne $resp.result) { return $true }
         } catch {
             Start-Sleep -Milliseconds 500
         }
@@ -35,45 +38,61 @@ function Wait-Port {
 # --- 1. compile --------------------------------------------------------------
 Write-Step "Compiling contracts"
 Push-Location $Root
-npx hardhat build 2>&1 | Tee-Object -Variable buildOut | Out-Null
-if ($LASTEXITCODE -ne 0) { Write-Fail "Compilation failed`n$buildOut" }
+# Native tools (npx/hardhat) can write warnings to stderr; with EAP=Stop + 2>&1
+# that would abort the script on success, so relax it and rely on the exit code.
+$prevEAP = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+npx hardhat build 2>&1 | ForEach-Object { Write-Host "    $_" }
+$buildExit = $LASTEXITCODE
+$ErrorActionPreference = $prevEAP
+if ($buildExit -ne 0) { Write-Fail "Compilation failed (exit $buildExit)" }
 Write-OK "Contracts compiled"
 
 # --- 2. tests ----------------------------------------------------------------
 if (-not $SkipTests) {
     Write-Step "Running contract tests (in-memory network)"
-    npx hardhat test 2>&1 | Tee-Object -Variable testOut
-    if ($LASTEXITCODE -ne 0) { Write-Fail "Tests failed" }
+    $prevEAP = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    npx hardhat test 2>&1 | ForEach-Object { Write-Host "    $_" }
+    $testExit = $LASTEXITCODE
+    $ErrorActionPreference = $prevEAP
+    if ($testExit -ne 0) { Write-Fail "Tests failed (exit $testExit)" }
     Write-OK "All tests passed"
 } else {
     Write-Host "    [SKIP] Tests skipped (-SkipTests)" -ForegroundColor Yellow
 }
 
-# --- 3. start hardhat node ---------------------------------------------------
-Write-Step "Starting local Hardhat node (port 8545)"
+# --- 3. start persistent Anvil node (Docker) ---------------------------------
+# Anvil persists chain state to a Docker volume (--state), so registered models
+# and inference records survive restarts. (Hardhat's node is in-memory only.)
+Write-Step "Starting persistent Anvil node via Docker (port 8545)"
 
-$nodeProc = $null
-$alreadyUp = Wait-Port -Port 8545 -TimeoutSec 1
-if ($alreadyUp) {
-    Write-OK "Port 8545 already open - assuming node is already running"
-} else {
-    $nodeProc = Start-Process powershell `
-        -ArgumentList "-NoExit", "-Command", "Set-Location '$Root'; npx hardhat node" `
-        -PassThru
+# Always run `up -d` so a changed docker-compose.yml recreates the container.
+# `docker compose` writes normal progress to stderr; relax EAP and use exit code.
+$prevEAP = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+docker compose up -d anvil 2>&1 | ForEach-Object { Write-Host "    $_" }
+$composeExit = $LASTEXITCODE
+$ErrorActionPreference = $prevEAP
+if ($composeExit -ne 0) { Write-Fail "Failed to start Anvil container (exit $composeExit)" }
 
-    Write-Host "    Waiting for node to be ready..." -ForegroundColor DarkGray
-    $nodeReady = Wait-Port -Port 8545 -TimeoutSec 30
-    if (-not $nodeReady) {
-        Write-Fail "Hardhat node did not start within 30 s"
-    }
-    Write-OK "Node is up (PID $($nodeProc.Id))"
+Write-Host "    Waiting for JSON-RPC (eth_blockNumber)…" -ForegroundColor DarkGray
+$nodeReady = Wait-Rpc -TimeoutSec 60
+if (-not $nodeReady) {
+    Write-Fail "Anvil did not respond to JSON-RPC within 60 s (check: docker logs ai-audit-anvil)"
 }
+Write-OK "Node is up and accepting RPC (container ai-audit-anvil)"
 
 # --- 4. deploy ---------------------------------------------------------------
 if (-not $SkipDeploy) {
     Write-Step "Deploying contracts to localhost"
-    npx hardhat run scripts/deploy.js --network localhost 2>&1 | Tee-Object -Variable deployOut
-    if ($LASTEXITCODE -ne 0) { Write-Fail "Deployment failed`n$deployOut" }
+    # Hardhat may emit warnings to stderr; relax error handling and use exit code.
+    $prevEAP = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    npx hardhat run scripts/deploy.js --network localhost 2>&1 | ForEach-Object { Write-Host "    $_" }
+    $deployExit = $LASTEXITCODE
+    $ErrorActionPreference = $prevEAP
+    if ($deployExit -ne 0) { Write-Fail "Deployment failed (exit $deployExit)" }
 
     $addrFile = Join-Path $Root "deployed_addresses.json"
     if (Test-Path $addrFile) {
@@ -81,6 +100,11 @@ if (-not $SkipDeploy) {
         $envFile = Join-Path $Root ".env"
         $envContent = Get-Content $envFile -Raw
 
+        if ($envContent -match "(?m)^ACCESS_ADDRESS=.*$") {
+            $envContent = $envContent -replace "(?m)^ACCESS_ADDRESS=.*$", "ACCESS_ADDRESS=$($addrs.AccessRegistry)"
+        } else {
+            $envContent = $envContent.TrimEnd() + "`nACCESS_ADDRESS=$($addrs.AccessRegistry)`n"
+        }
         $envContent = $envContent -replace "(?m)^REGISTRY_ADDRESS=.*$",  "REGISTRY_ADDRESS=$($addrs.AIModelRegistry)"
         $envContent = $envContent -replace "(?m)^AUDIT_ADDRESS=.*$",      "AUDIT_ADDRESS=$($addrs.ModelAudit)"
         $envContent = $envContent -replace "(?m)^INFERENCE_ADDRESS=.*$",  "INFERENCE_ADDRESS=$($addrs.InferenceStore)"

@@ -3,7 +3,7 @@
 import logging
 from typing import Optional
 
-from config import Config
+from core.config import Config
 from inference.base import BaseInferenceBackend
 from inference.registry import register
 
@@ -19,7 +19,11 @@ class HuggingFaceSeq2SeqBackend(BaseInferenceBackend):
         self._loaded_id: Optional[str] = None
 
     def infer(self, query: str, **kwargs) -> str:
-        hf_model_id = kwargs.get("hf_model_id", "google/flan-t5-small")
+        # A local fine-tuned model dir (model_path) takes precedence over a Hub
+        # id, so the same backend serves both the default FLAN-T5 and locally
+        # trained seq2seq models.
+        hf_model_id = kwargs.get("model_path") or kwargs.get("hf_model_id") or "google/flan-t5-small"
+        hf_model_id = str(hf_model_id)
         if self._model is None or self._loaded_id != hf_model_id:
             self._load(hf_model_id)
 

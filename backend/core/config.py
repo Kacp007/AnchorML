@@ -23,8 +23,12 @@ class Config:
         "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",  # Hardhat account #0
     )
     CHAIN_ID: int = int(os.getenv("CHAIN_ID", "1337"))
+    SIWE_DOMAIN: str = os.getenv("SIWE_DOMAIN", "localhost:8501")
+    SIWE_URI: str = os.getenv("SIWE_URI", "http://localhost:8501")
+    SIWE_SESSION_MINUTES: int = int(os.getenv("SIWE_SESSION_MINUTES", "60"))
 
     # Contract addresses (populated after deployment via deployed_addresses.json)
+    ACCESS_ADDRESS: str = os.getenv("ACCESS_ADDRESS", "")
     REGISTRY_ADDRESS: str = os.getenv("REGISTRY_ADDRESS", "")
     AUDIT_ADDRESS: str = os.getenv("AUDIT_ADDRESS", "")
     INFERENCE_ADDRESS: str = os.getenv("INFERENCE_ADDRESS", "")
@@ -32,6 +36,8 @@ class Config:
     # AI / ML
     HUGGINGFACE_TOKEN: str = os.getenv("HUGGINGFACE_TOKEN", "")
     OPENAI_API_KEY: str = os.getenv("OPENAI_API_KEY", "")
+    # Default OpenAI chat model used by the ChatGPT inference backend.
+    OPENAI_MODEL: str = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
 
     # Hugging Face Hub (optional model push)
     HF_HUB_USER: str = os.getenv("HF_HUB_USER", "")
@@ -51,6 +57,7 @@ class Config:
             return
         with open(path) as f:
             data = json.load(f)
+        cls.ACCESS_ADDRESS = data.get("AccessRegistry", "") or cls.ACCESS_ADDRESS
         cls.REGISTRY_ADDRESS = data.get("AIModelRegistry", "") or cls.REGISTRY_ADDRESS
         cls.AUDIT_ADDRESS = data.get("ModelAudit", "") or cls.AUDIT_ADDRESS
         cls.INFERENCE_ADDRESS = data.get("InferenceStore", "") or cls.INFERENCE_ADDRESS

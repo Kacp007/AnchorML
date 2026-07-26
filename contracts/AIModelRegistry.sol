@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.0;
 
+import {IAccessControl} from "@openzeppelin/contracts/access/IAccessControl.sol";
+
 /**
  * @title AIModelRegistry
  * @dev Register and manage AI models on-chain with full training provenance:
@@ -8,6 +10,22 @@ pragma solidity ^0.8.0;
  *      and an optional IPFS CID for off-chain storage.
  */
 contract AIModelRegistry {
+    bytes32 public constant AUDITOR_ROLE = keccak256("AUDITOR_ROLE");
+    IAccessControl public immutable accessRegistry;
+
+    error AuditorRoleRequired(address account);
+
+    constructor(address _accessRegistry) {
+        require(_accessRegistry != address(0), "Access registry cannot be zero");
+        accessRegistry = IAccessControl(_accessRegistry);
+    }
+
+    modifier onlyAuditor() {
+        if (!accessRegistry.hasRole(AUDITOR_ROLE, msg.sender)) {
+            revert AuditorRoleRequired(msg.sender);
+        }
+        _;
+    }
 
     struct AIModel {
         address owner;
@@ -67,7 +85,7 @@ contract AIModelRegistry {
         string memory _description,
         bytes32 _provenanceHash,
         string memory _metadataURI
-    ) public returns (uint256) {
+    ) public onlyAuditor returns (uint256) {
         require(bytes(_modelName).length > 0, "Model name cannot be empty");
         require(_modelHash != bytes32(0), "Model hash cannot be empty");
 
@@ -135,7 +153,7 @@ contract AIModelRegistry {
         );
     }
 
-    function deactivateModel(uint256 _modelId) public {
+    function deactivateModel(uint256 _modelId) public onlyAuditor {
         require(_modelId > 0 && _modelId <= modelCount, "Invalid model ID");
         require(models[_modelId].owner == msg.sender, "Only owner can deactivate");
         require(models[_modelId].isActive, "Model already deactivated");
@@ -144,7 +162,10 @@ contract AIModelRegistry {
         emit ModelDeactivated(_modelId, msg.sender, block.timestamp);
     }
 
-    function updateModelDescription(uint256 _modelId, string memory _description) public {
+    function updateModelDescription(
+        uint256 _modelId,
+        string memory _description
+    ) public onlyAuditor {
         require(_modelId > 0 && _modelId <= modelCount, "Invalid model ID");
         require(models[_modelId].owner == msg.sender, "Only owner can update");
 

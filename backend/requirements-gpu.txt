@@ -1,0 +1,12 @@
+# NVIDIA GPU PyTorch (CUDA 12.4 wheels).
+#
+# Requires: NVIDIA GPU + driver (check with nvidia-smi). You do NOT need to
+# install the CUDA Toolkit separately — the wheel bundles what PyTorch needs.
+#
+# Same file works on Windows and Linux x86_64. For other CUDA versions see
+# https://pytorch.org/get-started/locally/ and swap the index URL (e.g. cu126).
+
+-r requirements.txt
+
+--extra-index-url https://download.pytorch.org/whl/cu124
+torch>=2.1.0

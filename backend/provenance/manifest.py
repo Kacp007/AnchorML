@@ -7,10 +7,12 @@ The manifest is the off-chain source of truth; its canonical-JSON hash
 
 from __future__ import annotations
 
+import json
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Optional
+from urllib.parse import unquote, urlparse
 
 from core.config import Config
 from core.hashing import canonical_json, sha256_json
@@ -20,6 +22,20 @@ if TYPE_CHECKING:  # avoid importing training at module load (keeps layers clean
     from training.base import TrainingResult
 
 logger = logging.getLogger(__name__)
+
+
+def _normalize_label_map(label_map):
+    """Force string keys so the manifest hash round-trips through JSON.
+
+    JSON object keys are always strings. If we hashed a dict with *int* keys the
+    canonical sort would be numeric, but after reading the manifest back the keys
+    are strings and sort lexicographically -- producing a different hash for the
+    same (untampered) content once there are 10+ classes. Normalizing to string
+    keys up front makes the write/read hashes identical.
+    """
+    if not label_map:
+        return label_map
+    return {str(k): v for k, v in label_map.items()}
 
 
 def build_model_provenance(result: "TrainingResult") -> ModelProvenance:
@@ -39,7 +55,7 @@ def build_model_provenance(result: "TrainingResult") -> ModelProvenance:
         training_params_hash=result.training_params_hash,
         metrics=result.metrics or {"accuracy": result.accuracy, "f1": result.f1},
         environment=capture_environment().to_dict(),
-        label_map=result.label_map,
+        label_map=_normalize_label_map(result.label_map),
         created_at=datetime.now(timezone.utc).isoformat(),
     )
 
@@ -58,3 +74,48 @@ def write_manifest(prov: ModelProvenance, model_ref: str) -> Path:
     path.write_text(canonical_json(prov.to_dict()), encoding="utf-8")
     logger.info("Wrote provenance manifest to %s", path)
     return path
+
+
+def _uri_to_path(metadata_uri: str) -> Optional[Path]:
+    """Resolve a ``file://`` URI or plain path to a local filesystem Path."""
+    uri = str(metadata_uri)
+    if uri.startswith(("http://", "https://")):
+        return None  # remote/Hub artifact, not a local manifest file
+    if uri.startswith("file://"):
+        p = unquote(urlparse(uri).path)
+        # Windows file URIs look like file:///F:/...; strip the leading slash.
+        if len(p) > 2 and p[0] == "/" and p[2] == ":":
+            p = p[1:]
+        return Path(p)
+    return Path(uri)
+
+
+def read_manifest(metadata_uri: str) -> Optional[dict]:
+    """Load an off-chain provenance manifest from a metadata URI or path.
+
+    Handles ``file://`` URIs and plain filesystem paths. Returns the parsed
+    JSON dict, or ``None`` if it cannot be read (e.g. a remote Hub artifact URI
+    or a missing file).
+    """
+    if not metadata_uri:
+        return None
+    path = _uri_to_path(metadata_uri)
+    if path is None:
+        return None
+    try:
+        if path.exists():
+            return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        logger.warning("Failed to read manifest at %s", path)
+    return None
+
+
+def manifest_matches_hash(manifest: dict, expected_hash: str) -> bool:
+    """True if ``sha256_json(manifest)`` equals the on-chain provenance hash."""
+    expected = (expected_hash or "").strip().lower()
+    if expected.startswith("0x"):
+        expected = expected[2:]
+    try:
+        return bool(expected) and sha256_json(manifest) == expected
+    except Exception:
+        return False

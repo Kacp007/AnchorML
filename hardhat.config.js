@@ -4,7 +4,7 @@ import hardhatToolboxMochaEthers from "@nomicfoundation/hardhat-toolbox-mocha-et
 export default defineConfig({
   plugins: [hardhatToolboxMochaEthers],
   solidity: {
-    version: "0.8.19",
+    version: "0.8.20",
     settings: {
       // viaIR avoids "stack too deep" now that getModel returns many fields.
       viaIR: true,

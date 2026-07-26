@@ -1,25 +1,21 @@
 """Dashboard -- high-level overview of on-chain data."""
 
-import sys
-from datetime import datetime
-from pathlib import Path
-
-_FRONTEND_DIR = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(_FRONTEND_DIR.parent / "backend"))
-sys.path.insert(0, str(_FRONTEND_DIR))
+import bootstrap  # noqa: F401  -- sets sys.path (backend + frontend)
 
 import streamlit as st
 
-from blockchain_service import BlockchainService
-from components.ui import node_status, page_header, section, short_hash
+from components.ui import (
+    enumerate_models,
+    format_accuracy,
+    format_timestamp,
+    get_bc,
+    node_status,
+    page_header,
+    section,
+    short_hash,
+)
 
 page_header("Dashboard", "Live overview of everything recorded on-chain.")
-
-
-@st.cache_resource
-def get_bc():
-    return BlockchainService()
-
 
 try:
     bc = get_bc()
@@ -39,23 +35,33 @@ col1.metric("Registered Models", model_count)
 col2.metric("Audit Records", audit_count)
 col3.metric("Inference Records", inference_count)
 
+if model_count == 0 and inference_count == 0 and audit_count == 0:
+    st.info(
+        "Nothing recorded on-chain yet. Head to the **Train model** page to "
+        "train and register your first model, then the **Inference** page to "
+        "record a query. Records now persist across node restarts."
+    )
+
 if model_count > 0:
     section("Registered Models")
+    show_bench = st.checkbox("Include benchmark scratch records", value=False)
     rows = []
-    for mid in range(1, model_count + 1):
-        m = bc.get_model(mid)
+    for mid, m in enumerate_models(bc, include_benchmarks=show_bench):
         rows.append({
             "ID": m.model_id,
             "Name": m.model_name,
             "Version": m.model_version,
             "Type": m.model_type,
-            "Accuracy": f"{m.accuracy / 100:.2f}%",
+            "Accuracy": format_accuracy(m.accuracy),
             "Provenance": short_hash(m.provenance_hash),
             "Owner": short_hash(m.owner),
-            "Registered": datetime.utcfromtimestamp(m.timestamp).strftime("%Y-%m-%d %H:%M"),
+            "Registered": format_timestamp(m.timestamp),
             "Active": m.is_active,
         })
-    st.dataframe(rows, use_container_width=True)
+    if rows:
+        st.dataframe(rows, use_container_width=True)
+    else:
+        st.caption("Only benchmark scratch records present. Tick the box above to show them.")
 
 if inference_count > 0:
     section("Recent Inference Records")
@@ -69,6 +75,6 @@ if inference_count > 0:
             "User": short_hash(r.user),
             "Input Hash": short_hash(r.input_hash, 18, 4),
             "Output Hash": short_hash(r.output_hash, 18, 4),
-            "Time": datetime.utcfromtimestamp(r.timestamp).strftime("%Y-%m-%d %H:%M"),
+            "Time": format_timestamp(r.timestamp),
         })
     st.dataframe(rows, use_container_width=True)

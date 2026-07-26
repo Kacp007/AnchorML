@@ -9,6 +9,7 @@ duplicated snippets that previously lived in individual pages.
 from __future__ import annotations
 
 import re
+from datetime import datetime, timezone
 from typing import Optional
 
 import streamlit as st
@@ -20,6 +21,113 @@ def page_header(title: str, description: str = "") -> None:
     st.title(title)
     if description:
         st.caption(description)
+
+
+# ----------------------------------------------------------------------
+# Shared blockchain accessor + formatters (single source for every page)
+# ----------------------------------------------------------------------
+
+@st.cache_resource(show_spinner=False)
+def _get_bc_for_wallet(wallet):
+    """Create one cached service per wallet identity."""
+    from core.blockchain import BlockchainService
+
+    return BlockchainService(wallet=wallet)
+
+
+def get_active_wallet():
+    """Return the authenticated external wallet identity."""
+    from components.wallet import get_auth_context
+
+    return get_auth_context().wallet
+
+
+def get_bc(wallet=None):
+    """Return a cached service for the selected wallet.
+
+    Callers depend on ``WalletIdentity``, not on how the account was obtained.
+    MetaMask supplies an address-only identity; all state-changing operations
+    must therefore use the browser transaction bridge rather than a private key.
+    """
+    return _get_bc_for_wallet(wallet or get_active_wallet())
+
+
+@st.cache_resource(show_spinner=False)
+def get_operator_bc():
+    """Server signer used only by repeatable multi-transaction benchmarks."""
+    from core.blockchain import BlockchainService
+
+    return BlockchainService()
+
+
+def format_timestamp(ts: Optional[int], fmt: str = "%Y-%m-%d %H:%M") -> str:
+    """Format a Unix timestamp as UTC. Returns ``-`` for a falsy timestamp."""
+    if not ts:
+        return "-"
+    return datetime.fromtimestamp(int(ts), tz=timezone.utc).strftime(fmt)
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def _fetch_all_models(model_count: int):
+    """Read every model once, cached and keyed by the on-chain count.
+
+    Avoids re-scanning the whole registry on every Streamlit rerun; the cache
+    naturally refreshes when a new model is registered (the count changes).
+    """
+    bc = get_bc()
+    out = []
+    for mid in range(1, model_count + 1):
+        try:
+            out.append((mid, bc.get_model(mid)))
+        except Exception:
+            continue
+    return out
+
+
+def enumerate_models(bc, include_benchmarks: bool = False):
+    """Return ``[(model_id, ModelRecord), ...]`` for every registered model.
+
+    Benchmark scratch records (``model_type == "benchmark"``) are skipped by
+    default so they do not clutter pickers and dashboards.
+    """
+    try:
+        count = bc.get_model_count()
+    except Exception:
+        return []
+    return [
+        (mid, m)
+        for mid, m in _fetch_all_models(count)
+        if include_benchmarks or (m.model_type or "").lower() != "benchmark"
+    ]
+
+
+def model_picker(bc, label: str = "On-chain model ID", *, key=None, help=None):
+    """Render a selectbox of registered (non-benchmark) models; return its id.
+
+    Returns ``None`` when there are no models to choose from (caller decides the
+    fallback, e.g. a manual number input).
+    """
+    options = {
+        f"{mid}: {m.model_name} v{m.model_version}": mid
+        for mid, m in enumerate_models(bc)
+    }
+    if not options:
+        return None
+    choice = st.selectbox(label, list(options.keys()), key=key, help=help)
+    return options[choice]
+
+
+def format_accuracy(basis_points: int) -> str:
+    """Render an on-chain accuracy (stored as ``accuracy * 10000``).
+
+    Generative models (seq2seq / causal-LM) register accuracy 0; show ``n/a``
+    rather than a misleading ``0.00%``.
+    """
+    try:
+        bp = int(basis_points)
+    except (TypeError, ValueError):
+        return "n/a"
+    return "n/a" if bp <= 0 else f"{bp / 100:.2f}%"
 
 
 def section(title: str, help_text: str = "") -> None:
@@ -41,9 +149,49 @@ def validate_label(value: str, field: str) -> Optional[str]:
     return None
 
 
+@st.cache_data(ttl=300, show_spinner=False)
+def _cached_hub_check(repo_id: str, repo_type: str) -> tuple[bool, str]:
+    """Cache Hub existence lookups for 5 min to avoid repeated network calls."""
+    from training.hub import check_repo
+
+    return check_repo(repo_id, repo_type)
+
+
+def hub_repo_feedback(repo_id: str, repo_type: str = "model") -> bool:
+    """Render inline green/red feedback for a Hub id. Returns True if it exists.
+
+    Validates reactively (Streamlit commits text inputs on Enter/blur), per
+    NN/g inline-validation guidance, so users learn about typos before training.
+    """
+    if not (repo_id or "").strip():
+        return False
+    ok, message = _cached_hub_check(repo_id.strip(), repo_type)
+    if ok:
+        st.caption(f":green[OK] {message}")
+    else:
+        st.caption(f":red[X] {message}")
+    return ok
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def has_gpu() -> bool:
+    """Cached check for a CUDA GPU (used to warn about slow CPU training)."""
+    try:
+        import torch
+
+        return bool(torch.cuda.is_available())
+    except Exception:
+        return False
+
+
 def friendly_error(e: Exception) -> str:
     """Turn common low-level errors into actionable messages."""
     msg = str(e)
+    if "AccessControlUnauthorizedAccount" in msg:
+        return (
+            "The active wallet does not have the required on-chain role. "
+            "Use the RBAC Demo page to grant it from the Admin wallet."
+        )
     if "execution reverted" in msg or "Internal error" in msg:
         return (
             "The blockchain rejected the request -- most likely the ID does "
@@ -51,8 +199,9 @@ def friendly_error(e: Exception) -> str:
         )
     if "Connection refused" in msg or "Failed to establish" in msg:
         return (
-            "Cannot reach the blockchain node. Start it with `npx hardhat node` "
-            "and deploy the contracts."
+            "Cannot reach the blockchain node. Start it with "
+            "`docker compose up -d anvil` and deploy the contracts "
+            "(`npx hardhat run scripts/deploy.js --network localhost`)."
         )
     return msg
 
@@ -61,26 +210,67 @@ def short_hash(value: str, head: int = 10, tail: int = 6) -> str:
     """Abbreviate a long hash/address for compact display."""
     if not value:
         return ""
-    v = value if value.startswith("0x") else value
-    if len(v) <= head + tail + 3:
-        return v
-    return f"{v[:head]}…{v[-tail:]}"
+    if len(value) <= head + tail + 3:
+        return value
+    return f"{value[:head]}…{value[-tail:]}"
 
 
 def hash_field(label: str, value: str) -> None:
-    st.text_input(label, value=value or "", disabled=True)
+    """Show a labelled, copyable hash/value (st.code has a built-in copy button)."""
+    st.caption(label)
+    st.code(value or "—", language=None)
+
+
+def sidebar_status() -> None:
+    """Render a persistent node/account/contract summary in the sidebar.
+
+    Rendered once from ``app.py`` so every page shares the same status block
+    instead of each re-checking the connection in its body.
+    """
+    with st.sidebar:
+        st.markdown("### Node status")
+        try:
+            bc = get_bc()
+            connected = bc.is_connected
+        except Exception:
+            connected = False
+            bc = None
+
+        if not connected or bc is None:
+            st.error("Disconnected")
+            st.caption("Start the node: `docker compose up -d anvil`")
+            return
+
+        st.success("Connected")
+        st.caption(f"Account `{short_hash(bc.address, 8, 6)}`")
+        try:
+            counts = (
+                bc.get_model_count(),
+                bc.get_inference_count(),
+                bc.get_audit_count(),
+            )
+            st.caption(
+                f"Models {counts[0]} · Inferences {counts[1]} · Audits {counts[2]}"
+            )
+        except Exception:
+            st.caption("Contracts not deployed yet.")
 
 
 def node_status(bc, *, stop_on_error: bool = False) -> bool:
-    """Render a connection banner for the blockchain node. Returns connected."""
+    """Gate a page on node connectivity. Returns whether it is connected.
+
+    Only renders on failure -- the live "Connected" state is shown once in the
+    sidebar (see :func:`sidebar_status`) to avoid a banner on every page.
+    """
     try:
         connected = bc.is_connected
     except Exception:
         connected = False
-    if connected:
-        st.success(f"Connected to node ({bc.address[:10]}…)")
-    else:
-        st.error("Cannot connect to the blockchain node. Is Hardhat running?")
+    if not connected:
+        st.error(
+            "Cannot connect to the blockchain node. Is it running? "
+            "Start it with `docker compose up -d anvil`."
+        )
         if stop_on_error:
             st.stop()
     return connected

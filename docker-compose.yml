@@ -1,0 +1,54 @@
+# Dockerized local Ethereum node with on-disk state persistence.
+#
+# Unlike `npx hardhat node` (in-memory only, wiped on every restart), Anvil
+# supports `--state`, which loads the chain on startup and dumps it on exit,
+# while `--state-interval` snapshots periodically so a hard kill keeps data.
+# The state file lives in a named Docker volume, so registered models and
+# inference records survive container restarts.
+#
+# Anvil's default mnemonic ("test test ... junk") yields the same accounts as
+# Hardhat, so the existing PRIVATE_KEY in .env (account #0) keeps working.
+#
+#   docker compose up -d anvil      # start (records persist)
+#   docker compose down             # stop  (state already dumped to volume)
+#   docker compose down -v          # stop AND wipe the chain (fresh start)
+
+services:
+  anvil:
+    image: ghcr.io/foundry-rs/foundry:latest
+    container_name: ai-audit-anvil
+    # The image entrypoint is ``/bin/sh -c``; a YAML command *list* only passes
+    # the first token ("anvil") to ``-c``, so flags like ``--host 0.0.0.0`` are
+    # ignored and Anvil binds to 127.0.0.1 inside the container (host RPC fails).
+    # Override entrypoint so the command array is passed to anvil directly.
+    entrypoint: ["anvil"]
+    command:
+      - --host
+      - "0.0.0.0"
+      - --port
+      - "8545"
+      - --chain-id
+      - "1337"
+      - --state
+      - /data/state.json
+      - --state-interval
+      - "10"
+    ports:
+      - "8545:8545"
+    volumes:
+      - chain-data:/data
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - cast
+        - block-number
+        - --rpc-url
+        - http://127.0.0.1:8545
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  chain-data:
+    name: ai-audit-chain-data

@@ -14,6 +14,7 @@ from web3.logs import DISCARD
 
 from core.config import Config
 from core.hashing import hash_to_bytes32
+from core.wallet import WalletIdentity
 
 logger = logging.getLogger(__name__)
 
@@ -95,12 +96,28 @@ class BlockchainService:
         self,
         rpc_url: Optional[str] = None,
         private_key: Optional[str] = None,
+        wallet: Optional[WalletIdentity] = None,
     ):
-        self.w3 = Web3(Web3.HTTPProvider(rpc_url or Config.RPC_URL))
-        self._private_key = private_key or Config.PRIVATE_KEY
-        self._account = self.w3.eth.account.from_key(self._private_key)
-        self.address = self._account.address
+        if private_key and wallet:
+            raise ValueError("Pass either private_key or wallet, not both")
 
+        self.w3 = Web3(Web3.HTTPProvider(rpc_url or Config.RPC_URL))
+        self.wallet = wallet
+        self._private_key = (
+            wallet.private_key if wallet is not None else private_key or Config.PRIVATE_KEY
+        )
+        if self._private_key:
+            self._account = self.w3.eth.account.from_key(self._private_key)
+            self.address = self._account.address
+        elif wallet is not None:
+            # Address-only contexts are the extension point for MetaMask/SIWE.
+            # They may build transactions, but Python cannot sign them.
+            self._account = None
+            self.address = Web3.to_checksum_address(wallet.address)
+        else:
+            raise ValueError("A signing key or wallet identity is required")
+
+        self.access = self._load_contract("AccessRegistry", Config.ACCESS_ADDRESS)
         self.registry = self._load_contract(
             "AIModelRegistry", Config.REGISTRY_ADDRESS
         )
@@ -134,18 +151,39 @@ class BlockchainService:
         with open(artifact_path) as f:
             return json.load(f)["abi"]
 
-    def _send_tx(self, fn) -> TxReceiptInfo:
-        """Build, sign and send a contract call; capture gas + timing."""
-        t0 = time.perf_counter()
-        tx = fn.build_transaction(
+    def build_transaction(
+        self, fn, from_address: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Build a contract transaction for a local or future external signer."""
+        sender = Web3.to_checksum_address(from_address or self.address)
+        return fn.build_transaction(
             {
-                "from": self.address,
-                "nonce": self.w3.eth.get_transaction_count(self.address),
+                "from": sender,
+                "nonce": self.w3.eth.get_transaction_count(sender, "pending"),
                 "gas": 3_000_000,
                 "gasPrice": self.w3.eth.gas_price,
                 "chainId": self.w3.eth.chain_id,
             }
         )
+
+    def _send_tx(self, fn) -> TxReceiptInfo:
+        """Build, sign and send a contract call; capture gas + timing."""
+        if not self._private_key:
+            raise RuntimeError(
+                "This wallet is externally managed. Build the transaction and "
+                "ask its provider (for example MetaMask) to sign it."
+            )
+        if (
+            self.wallet is not None
+            and self.wallet.provider == "anvil-demo"
+            and self.w3.eth.chain_id != 1337
+        ):
+            raise RuntimeError(
+                "Anvil demo keys are restricted to the local chain ID 1337."
+            )
+
+        t0 = time.perf_counter()
+        tx = self.build_transaction(fn)
         signed = self.w3.eth.account.sign_transaction(tx, self._private_key)
         t_signed = time.perf_counter()
 
@@ -175,6 +213,30 @@ class BlockchainService:
         self._last_receipt = receipt
         return info
 
+    def wait_for_transaction(
+        self, tx_hash: str, timeout: int = 120
+    ) -> TxReceiptInfo:
+        """Wait for a browser-submitted transaction and retain its receipt."""
+        t0 = time.perf_counter()
+        receipt = self.w3.eth.wait_for_transaction_receipt(tx_hash, timeout=timeout)
+        elapsed = (time.perf_counter() - t0) * 1000
+        if receipt.get("status", 0) != 1:
+            raise RuntimeError(f"Transaction reverted: {tx_hash}")
+        effective_gas_price = receipt.get("effectiveGasPrice") or self.w3.eth.gas_price
+        gas_used = receipt.get("gasUsed", 0)
+        self._last_receipt = receipt
+        return TxReceiptInfo(
+            tx_hash=tx_hash,
+            block_number=receipt.blockNumber,
+            gas_used=gas_used,
+            effective_gas_price=effective_gas_price,
+            tx_cost_wei=gas_used * effective_gas_price,
+            sign_ms=0,
+            submit_ms=0,
+            mined_ms=elapsed,
+            total_ms=elapsed,
+        )
+
     @property
     def is_connected(self) -> bool:
         return self.w3.is_connected()
@@ -182,6 +244,56 @@ class BlockchainService:
     # ------------------------------------------------------------------
     # AIModelRegistry
     # ------------------------------------------------------------------
+
+    def _register_model_fn(
+        self,
+        model_name: str,
+        model_version: str,
+        model_hash: str,
+        dataset_hash: str = "0x" + "00" * 32,
+        training_params: str = "{}",
+        accuracy: int = 0,
+        ipfs_cid: str = "",
+        model_type: str = "",
+        description: str = "",
+        provenance_hash: str = "0x" + "00" * 32,
+        metadata_uri: str = "",
+    ):
+        return self.registry.functions.registerModel(
+            model_name,
+            model_version,
+            self._to_bytes32(model_hash),
+            self._to_bytes32(dataset_hash),
+            training_params,
+            accuracy,
+            ipfs_cid,
+            model_type,
+            description,
+            self._to_bytes32(provenance_hash),
+            metadata_uri,
+        )
+
+    def build_register_model_transaction(
+        self,
+        model_name: str,
+        model_version: str,
+        model_hash: str,
+        dataset_hash: str = "0x" + "00" * 32,
+        training_params: str = "{}",
+        accuracy: int = 0,
+        ipfs_cid: str = "",
+        model_type: str = "",
+        description: str = "",
+        provenance_hash: str = "0x" + "00" * 32,
+        metadata_uri: str = "",
+        from_address: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        fn = self._register_model_fn(
+            model_name, model_version, model_hash, dataset_hash,
+            training_params, accuracy, ipfs_cid, model_type, description,
+            provenance_hash, metadata_uri,
+        )
+        return self.build_transaction(fn, from_address)
 
     def register_model(
         self,
@@ -197,18 +309,10 @@ class BlockchainService:
         provenance_hash: str = "0x" + "00" * 32,
         metadata_uri: str = "",
     ) -> Dict[str, Any]:
-        fn = self.registry.functions.registerModel(
-            model_name,
-            model_version,
-            self._to_bytes32(model_hash),
-            self._to_bytes32(dataset_hash),
-            training_params,
-            accuracy,
-            ipfs_cid,
-            model_type,
-            description,
-            self._to_bytes32(provenance_hash),
-            metadata_uri,
+        fn = self._register_model_fn(
+            model_name, model_version, model_hash, dataset_hash,
+            training_params, accuracy, ipfs_cid, model_type, description,
+            provenance_hash, metadata_uri,
         )
         info = self._send_tx(fn)
         model_id = self._event_id(
@@ -249,9 +353,118 @@ class BlockchainService:
             Web3.to_checksum_address(owner)
         ).call()
 
+    def find_model_by_hash(self, query_hash: str) -> Optional[ModelRecord]:
+        """Return the first model whose model/provenance/dataset hash matches.
+
+        There is no on-chain reverse index, so this scans every registered
+        model. Matching is case-insensitive and ignores a ``0x`` prefix.
+        Returns ``None`` when nothing matches or the chain is unreachable.
+        """
+        target = (query_hash or "").strip().lower()
+        if target.startswith("0x"):
+            target = target[2:]
+        if not target:
+            return None
+        try:
+            count = self.get_model_count()
+        except Exception:
+            return None
+        for mid in range(1, count + 1):
+            try:
+                m = self.get_model(mid)
+            except Exception:
+                continue
+            for h in (m.model_hash, m.provenance_hash, m.dataset_hash):
+                norm = (h or "").strip().lower()
+                if norm.startswith("0x"):
+                    norm = norm[2:]
+                if norm and norm == target:
+                    return m
+        return None
+
     # ------------------------------------------------------------------
     # ModelAudit
     # ------------------------------------------------------------------
+
+    def get_auditor_role(self) -> bytes:
+        return self.access.functions.AUDITOR_ROLE().call()
+
+    def get_default_admin_role(self) -> bytes:
+        return self.access.functions.DEFAULT_ADMIN_ROLE().call()
+
+    def has_role(self, role: bytes, address: Optional[str] = None) -> bool:
+        account = Web3.to_checksum_address(address or self.address)
+        return bool(self.access.functions.hasRole(role, account).call())
+
+    def has_auditor_role(self, address: Optional[str] = None) -> bool:
+        return self.has_role(self.get_auditor_role(), address)
+
+    def has_default_admin_role(self, address: Optional[str] = None) -> bool:
+        return self.has_role(self.get_default_admin_role(), address)
+
+    def build_grant_auditor_transaction(
+        self, address: str, from_address: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Prepare an unsigned role grant for an external wallet provider."""
+        account = Web3.to_checksum_address(address)
+        fn = self.access.functions.grantRole(self.get_auditor_role(), account)
+        return self.build_transaction(fn, from_address)
+
+    def grant_auditor(self, address: str) -> Dict[str, Any]:
+        account = Web3.to_checksum_address(address)
+        info = self._send_tx(
+            self.access.functions.grantRole(self.get_auditor_role(), account)
+        )
+        return {"tx_hash": info.tx_hash, "address": account, "receipt": info}
+
+    def build_revoke_auditor_transaction(
+        self, address: str, from_address: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Prepare an unsigned role revocation for an external wallet provider."""
+        account = Web3.to_checksum_address(address)
+        fn = self.access.functions.revokeRole(self.get_auditor_role(), account)
+        return self.build_transaction(fn, from_address)
+
+    def revoke_auditor(self, address: str) -> Dict[str, Any]:
+        account = Web3.to_checksum_address(address)
+        info = self._send_tx(
+            self.access.functions.revokeRole(self.get_auditor_role(), account)
+        )
+        return {"tx_hash": info.tx_hash, "address": account, "receipt": info}
+
+    def _record_audit_fn(
+        self,
+        model_id: int,
+        audit_type: str,
+        result: str,
+        score: int,
+        report_hash: str,
+        is_passed: bool,
+    ):
+        return self.audit.functions.recordAudit(
+            model_id,
+            audit_type,
+            result,
+            score,
+            self._to_bytes32(report_hash),
+            is_passed,
+        )
+
+    def build_record_audit_transaction(
+        self,
+        model_id: int,
+        audit_type: str,
+        result: str,
+        score: int,
+        report_hash: str,
+        is_passed: bool,
+        from_address: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Prepare an unsigned audit transaction for MetaMask or another wallet."""
+        fn = self._record_audit_fn(
+            model_id, audit_type, result, score, report_hash, is_passed
+        )
+        return self.build_transaction(fn, from_address)
 
     def record_audit(
         self,
@@ -262,9 +475,8 @@ class BlockchainService:
         report_hash: str,
         is_passed: bool,
     ) -> Dict[str, Any]:
-        fn = self.audit.functions.recordAudit(
-            model_id, audit_type, result, score,
-            self._to_bytes32(report_hash), is_passed,
+        fn = self._record_audit_fn(
+            model_id, audit_type, result, score, report_hash, is_passed
         )
         info = self._send_tx(fn)
         audit_id = self._event_id(
@@ -299,16 +511,48 @@ class BlockchainService:
     def store_inference(
         self, model_id: int, input_hash: str, output_hash: str
     ) -> Dict[str, Any]:
-        fn = self.inference.functions.storeRecord(
-            int(model_id),
-            self._to_bytes32(input_hash),
-            self._to_bytes32(output_hash),
-        )
+        fn = self._store_inference_fn(model_id, input_hash, output_hash)
         info = self._send_tx(fn)
         record_id = self._event_id(
             self.inference, "RecordStored", "recordId", "recordCount"
         )
         return {"tx_hash": info.tx_hash, "record_id": record_id, "receipt": info}
+
+    def _store_inference_fn(
+        self, model_id: int, input_hash: str, output_hash: str
+    ):
+        return self.inference.functions.storeRecord(
+            int(model_id),
+            self._to_bytes32(input_hash),
+            self._to_bytes32(output_hash),
+        )
+
+    def build_store_inference_transaction(
+        self,
+        model_id: int,
+        input_hash: str,
+        output_hash: str,
+        from_address: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        return self.build_transaction(
+            self._store_inference_fn(model_id, input_hash, output_hash),
+            from_address,
+        )
+
+    def model_id_from_last_receipt(self) -> int:
+        return self._event_id(
+            self.registry, "ModelRegistered", "modelId", "modelCount"
+        )
+
+    def audit_id_from_last_receipt(self) -> int:
+        return self._event_id(
+            self.audit, "AuditRecorded", "auditId", "auditCount"
+        )
+
+    def record_id_from_last_receipt(self) -> int:
+        return self._event_id(
+            self.inference, "RecordStored", "recordId", "recordCount"
+        )
 
     def get_inference(self, record_id: int) -> InferenceRecord:
         raw = self.inference.functions.getRecord(record_id).call()

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.0;
 
+import {IAccessControl} from "@openzeppelin/contracts/access/IAccessControl.sol";
+
 /**
  * @title InferenceStore
  * @dev Stores AI inference records on-chain for tamper-proof auditing.
@@ -8,6 +10,22 @@ pragma solidity ^0.8.0;
  *      allowing future verification that neither was altered.
  */
 contract InferenceStore {
+    bytes32 public constant AUDITOR_ROLE = keccak256("AUDITOR_ROLE");
+    IAccessControl public immutable accessRegistry;
+
+    error AuditorRoleRequired(address account);
+
+    constructor(address _accessRegistry) {
+        require(_accessRegistry != address(0), "Access registry cannot be zero");
+        accessRegistry = IAccessControl(_accessRegistry);
+    }
+
+    modifier onlyAuditor() {
+        if (!accessRegistry.hasRole(AUDITOR_ROLE, msg.sender)) {
+            revert AuditorRoleRequired(msg.sender);
+        }
+        _;
+    }
 
     struct InferenceRecord {
         address user;
@@ -41,7 +59,7 @@ contract InferenceStore {
         uint256 _modelId,
         bytes32 _inputHash,
         bytes32 _outputHash
-    ) public returns (uint256) {
+    ) public onlyAuditor returns (uint256) {
         require(_inputHash != bytes32(0), "Input hash cannot be empty");
         require(_outputHash != bytes32(0), "Output hash cannot be empty");
         require(_modelId > 0, "Model ID cannot be empty");

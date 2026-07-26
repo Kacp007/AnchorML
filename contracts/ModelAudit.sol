@@ -1,11 +1,31 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.0;
 
+import {IAccessControl} from "@openzeppelin/contracts/access/IAccessControl.sol";
+
 /**
  * @title ModelAudit
- * @dev Contract for storing and managing AI model audit records
+ * @dev Contract for storing and managing AI model audit records.
+ *      Only addresses with AUDITOR_ROLE may create records.
  */
 contract ModelAudit {
+
+    bytes32 public constant AUDITOR_ROLE = keccak256("AUDITOR_ROLE");
+    IAccessControl public immutable accessRegistry;
+
+    error AuditorRoleRequired(address account);
+
+    constructor(address _accessRegistry) {
+        require(_accessRegistry != address(0), "Access registry cannot be zero");
+        accessRegistry = IAccessControl(_accessRegistry);
+    }
+
+    modifier onlyAuditor() {
+        if (!accessRegistry.hasRole(AUDITOR_ROLE, msg.sender)) {
+            revert AuditorRoleRequired(msg.sender);
+        }
+        _;
+    }
     
     struct AuditRecord {
         address auditor;
@@ -63,7 +83,7 @@ contract ModelAudit {
         uint8 _score,
         bytes32 _reportHash,
         bool _isPassed
-    ) public returns (uint256) {
+    ) public onlyAuditor returns (uint256) {
         require(_modelId > 0, "Invalid model ID");
         require(_score <= 100, "Score must be between 0 and 100");
         require(bytes(_auditType).length > 0, "Audit type cannot be empty");
@@ -152,7 +172,7 @@ contract ModelAudit {
         uint256 _auditId,
         string memory _result,
         uint8 _score
-    ) public {
+    ) public onlyAuditor {
         require(_auditId > 0 && _auditId <= auditCount, "Invalid audit ID");
         require(audits[_auditId].auditor == msg.sender, "Only auditor can update");
         require(_score <= 100, "Score must be between 0 and 100");

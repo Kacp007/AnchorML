@@ -86,10 +86,14 @@ class BaseTrainer(ABC):
         """Backing framework, e.g. ``sklearn`` or ``transformers``."""
         ...
 
-    @property
+    @classmethod
     @abstractmethod
-    def default_params(self) -> Dict[str, Any]:
-        """Default hyper-parameters exposed to the UI / CLI."""
+    def default_params(cls) -> Dict[str, Any]:
+        """Default hyper-parameters exposed to the UI / CLI.
+
+        A classmethod so callers can read defaults without instantiating a
+        trainer (which would otherwise touch the filesystem).
+        """
         ...
 
     # ------------------------------------------------------------------

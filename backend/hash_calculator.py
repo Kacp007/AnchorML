@@ -10,7 +10,6 @@ from core.hashing import (
     sha256_path,
     sha256_json,
     canonical_json,
-    verify_file_hash,
     hash_to_bytes32,
     bytes32_to_hex,
 )
@@ -25,7 +24,6 @@ __all__ = [
     "sha256_path",
     "sha256_json",
     "canonical_json",
-    "verify_file_hash",
     "hash_to_bytes32",
     "bytes32_to_hex",
 ]

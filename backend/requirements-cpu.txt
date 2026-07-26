@@ -1,0 +1,8 @@
+# CPU-only PyTorch — use this when you have no NVIDIA GPU, or for CI / quick demos.
+# Works on Windows, Linux, and macOS (Apple Silicon uses CPU unless you install
+# a build with MPS yourself from https://pytorch.org/get-started/locally/).
+
+-r requirements.txt
+
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch>=2.1.0

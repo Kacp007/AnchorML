@@ -17,7 +17,7 @@ from typing import List, Optional
 import joblib
 import numpy as np
 
-from hash_calculator import HashCalculator
+from core.hashing import sha256_file
 
 logger = logging.getLogger(__name__)
 
@@ -36,9 +36,6 @@ class TamperingResult:
 class TamperingSimulator:
     """Simulates common model-tampering attacks and shows hash divergence."""
 
-    def __init__(self):
-        self._hash = HashCalculator()
-
     # ------------------------------------------------------------------
     # Attack: weight / parameter poisoning
     # ------------------------------------------------------------------
@@ -46,7 +43,7 @@ class TamperingSimulator:
     def poison_weights(self, model_path: str) -> TamperingResult:
         """Perturb ~10 % of classifier parameters (works for any sklearn model)."""
         src = Path(model_path)
-        original_hash = self._hash.compute_sha256(src)
+        original_hash = sha256_file(src)
 
         pipe = joblib.load(src)
         clf = self._get_classifier(pipe)
@@ -60,7 +57,7 @@ class TamperingSimulator:
             desc = self._poison_generic(clf, rng)
 
         tampered_path = self._save_temp(pipe, src.suffix)
-        tampered_hash = self._hash.compute_sha256(tampered_path)
+        tampered_hash = sha256_file(tampered_path)
 
         return TamperingResult(
             attack_name="Weight poisoning",
@@ -77,7 +74,7 @@ class TamperingSimulator:
     def inject_backdoor(self, model_path: str) -> TamperingResult:
         """Shift decision boundary so the model always favours one class."""
         src = Path(model_path)
-        original_hash = self._hash.compute_sha256(src)
+        original_hash = sha256_file(src)
 
         pipe = joblib.load(src)
         clf = self._get_classifier(pipe)
@@ -90,7 +87,7 @@ class TamperingSimulator:
             desc = self._backdoor_generic(clf)
 
         tampered_path = self._save_temp(pipe, src.suffix)
-        tampered_hash = self._hash.compute_sha256(tampered_path)
+        tampered_hash = sha256_file(tampered_path)
 
         return TamperingResult(
             attack_name="Backdoor injection",
@@ -107,7 +104,7 @@ class TamperingSimulator:
     def flip_bits(self, model_path: str) -> TamperingResult:
         """Randomly flip bytes in the raw binary file."""
         src = Path(model_path)
-        original_hash = self._hash.compute_sha256(src)
+        original_hash = sha256_file(src)
 
         data = src.read_bytes()
         ba = bytearray(data)
@@ -122,7 +119,7 @@ class TamperingSimulator:
         os.close(fd)
         Path(tmp).write_bytes(bytes(ba))
 
-        tampered_hash = self._hash.compute_sha256(tmp)
+        tampered_hash = sha256_file(tmp)
 
         return TamperingResult(
             attack_name="Bit-flip (binary corruption)",
@@ -140,13 +137,13 @@ class TamperingSimulator:
     # Evaluation helper
     # ------------------------------------------------------------------
 
-    def evaluate_sklearn(self, model_path: str, n_samples: int = 200):
-        """Quick accuracy check on a small slice of IMDB for an sklearn model."""
+    def evaluate_sklearn(self, model_path: str, n_samples: int = 200, dataset: str = "imdb"):
+        """Quick accuracy check on a small slice of the model's training dataset."""
         from datasets import load_dataset
         from sklearn.metrics import accuracy_score
 
         pipe = joblib.load(model_path)
-        ds = load_dataset("imdb", split="test")
+        ds = load_dataset(dataset, split="test")
         ds = ds.shuffle(seed=0).select(range(min(n_samples, len(ds))))
         preds = pipe.predict(ds["text"])
         return accuracy_score(ds["label"], preds)
@@ -156,14 +153,24 @@ class TamperingSimulator:
     # ------------------------------------------------------------------
 
     def supported_attacks(self, model_path: str) -> List[str]:
-        """Return attack names that are applicable to the given model file."""
+        """Return attack names that are applicable to the given model file.
+
+        Bit-flip works on any file. Weight poisoning / backdoor injection need a
+        classifier exposing mutable numeric attributes (linear, tree ensemble,
+        or the generic fallback); they are only offered when one is detected.
+        """
         attacks = ["Bit-flip (binary corruption)"]
         try:
             pipe = joblib.load(model_path)
             clf = self._get_classifier(pipe)
-            if self._is_linear(clf) or self._is_tree_ensemble(clf):
-                attacks = ["Weight poisoning", "Backdoor injection"] + attacks
-            else:
+            mutable = (
+                self._is_linear(clf)
+                or self._is_tree_ensemble(clf)
+                or any(hasattr(clf, a) for a in (
+                    "feature_importances_", "class_prior_", "class_log_prior_", "intercept_",
+                ))
+            )
+            if mutable:
                 attacks = ["Weight poisoning", "Backdoor injection"] + attacks
         except Exception:
             pass

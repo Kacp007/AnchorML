@@ -31,8 +31,8 @@ class HuggingFaceTrainer(BaseTrainer):
     def framework(self) -> str:
         return "transformers"
 
-    @property
-    def default_params(self) -> Dict[str, Any]:
+    @classmethod
+    def default_params(cls) -> Dict[str, Any]:
         return {
             "base_model": "distilbert-base-uncased",
             "epochs": 2,
@@ -58,7 +58,7 @@ class HuggingFaceTrainer(BaseTrainer):
             TrainingArguments,
         )
 
-        merged = {**self.default_params, **kwargs}
+        merged = {**self.default_params(), **kwargs}
         base_model = merged["base_model"]
         epochs = merged["epochs"]
         batch_size = merged["batch_size"]

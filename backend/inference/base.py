@@ -31,6 +31,34 @@ class BaseInferenceBackend(ABC):
         ...
 
 
+def _meta_candidates(path: Path):
+    """Return the metadata file path(s) saved next to a trained model."""
+    if path.suffix == ".joblib":
+        return [path.with_suffix(".meta.json")]
+    if path.is_dir():
+        return [path / "training_meta.json"]
+    return []
+
+
+def load_training_meta(model_path: str) -> Dict:
+    """Load the ``*.meta.json`` / ``training_meta.json`` written at train time.
+
+    Returns an empty dict when no metadata is found or it cannot be parsed.
+    """
+    for meta_path in _meta_candidates(Path(model_path)):
+        if meta_path.exists():
+            try:
+                return json.loads(meta_path.read_text(encoding="utf-8"))
+            except Exception:
+                logger.warning("Failed to parse %s", meta_path)
+    return {}
+
+
+def load_task_type(model_path: str) -> str:
+    """Best-effort task family for a locally-saved model (``""`` if unknown)."""
+    return load_training_meta(model_path).get("task_type", "")
+
+
 def load_label_map(model_path: str) -> Dict[int, str]:
     """Load the label map saved during training.
 
@@ -39,22 +67,11 @@ def load_label_map(model_path: str) -> Dict[int, str]:
     Falls back to ``{0: "negative", 1: "positive"}`` for
     backward compatibility with models trained before the refactor.
     """
-    path = Path(model_path)
     fallback: Dict[int, str] = {0: "negative", 1: "positive"}
-
-    candidates = []
-    if path.suffix == ".joblib":
-        candidates.append(path.with_suffix(".meta.json"))
-    elif path.is_dir():
-        candidates.append(path / "training_meta.json")
-
-    for meta_path in candidates:
-        if meta_path.exists():
-            try:
-                data = json.loads(meta_path.read_text(encoding="utf-8"))
-                raw = data.get("label_map", {})
-                return {int(k): v for k, v in raw.items()}
-            except Exception:
-                logger.warning("Failed to parse %s, using fallback labels", meta_path)
-
+    raw = load_training_meta(model_path).get("label_map")
+    if raw:
+        try:
+            return {int(k): v for k, v in raw.items()}
+        except Exception:
+            logger.warning("Invalid label_map in metadata for %s, using fallback", model_path)
     return fallback

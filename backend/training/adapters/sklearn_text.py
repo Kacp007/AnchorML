@@ -84,9 +84,9 @@ class SklearnTextClassifier(BaseTrainer):
     def framework(self) -> str:
         return "sklearn"
 
-    @property
-    def default_params(self) -> Dict[str, Any]:
-        return dict(self._spec["defaults"])
+    @classmethod
+    def default_params(cls) -> Dict[str, Any]:
+        return dict(_ESTIMATORS[cls._estimator_name]["defaults"])
 
     def _build_pipeline(self, **params) -> Pipeline:
         factory: Callable = self._spec["factory"]
@@ -103,7 +103,7 @@ class SklearnTextClassifier(BaseTrainer):
         model_version: str = "1.0.0",
         **kwargs,
     ) -> TrainingResult:
-        merged = {**self.default_params, **kwargs}
+        merged = {**self.default_params(), **kwargs}
 
         logger.info("Loading dataset %s (max %d samples)", dataset_name, max_samples)
         ds = load_hf_dataset(dataset_name, split="train", max_samples=max_samples)

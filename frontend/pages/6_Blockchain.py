@@ -1,17 +1,17 @@
 """Blockchain -- scrollable visualisation of the actual block chain + records."""
 
-import sys
-from datetime import datetime
-from pathlib import Path
-
-_FRONTEND_DIR = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(_FRONTEND_DIR.parent / "backend"))
-sys.path.insert(0, str(_FRONTEND_DIR))
+import bootstrap  # noqa: F401  -- sets sys.path (backend + frontend)
 
 import streamlit as st
 
-from blockchain_service import BlockchainService
-from components.ui import friendly_error, node_status, page_header, short_hash
+from components.ui import (
+    format_timestamp,
+    friendly_error,
+    get_bc,
+    node_status,
+    page_header,
+    short_hash,
+)
 
 page_header(
     "Blockchain explorer",
@@ -21,7 +21,7 @@ page_header(
 )
 
 try:
-    bc = BlockchainService()
+    bc = get_bc()
 except Exception as e:
     st.error(friendly_error(e))
     st.stop()
@@ -31,26 +31,54 @@ if not node_status(bc):
 
 latest = bc.get_latest_block_number()
 
+# Total number of blocks available (genesis is block 0, so latest + 1 blocks).
+n_blocks = latest + 1
+
 col1, col2 = st.columns([3, 1])
 with col1:
-    window = st.slider(
-        "Blocks to display (most recent)", min_value=5,
-        max_value=max(5, min(latest + 1, 200)), value=min(25, latest + 1), step=5,
-    )
+    if n_blocks <= 5:
+        # Too few blocks for a meaningful slider (min would equal max and crash).
+        window = n_blocks
+        st.caption(f"Showing all {n_blocks} block(s) on the chain.")
+    else:
+        slider_max = min(n_blocks, 200)
+        window = st.slider(
+            "Blocks to display (most recent)",
+            min_value=5,
+            max_value=slider_max,
+            value=min(25, slider_max),
+            step=5,
+        )
 with col2:
     only_records = st.checkbox("Only blocks with records", value=False)
+
+_KIND_ICON = {"model": "🧠 MODEL", "inference": "💬 INFERENCE", "audit": "🛡 AUDIT"}
+
+kinds = st.multiselect(
+    "Event types to show",
+    options=list(_KIND_ICON.keys()),
+    default=list(_KIND_ICON.keys()),
+    format_func=lambda k: k.capitalize(),
+    help="Filter which kinds of audit events are annotated on the blocks "
+    "(training/model registrations, inference records, audits).",
+)
+kinds = set(kinds)
 
 from_block = max(0, latest - window + 1)
 
 with st.spinner("Decoding chain events…"):
     events_by_block = bc.collect_chain_events(from_block, latest)
 
+# Apply the kind filter to the decoded events.
+events_by_block = {
+    blk: [r for r in recs if r["kind"] in kinds]
+    for blk, recs in events_by_block.items()
+}
+
 st.caption(
     f"Chain height: {latest} · showing blocks {from_block}–{latest} · "
     f"{sum(len(v) for v in events_by_block.values())} audit records in range"
 )
-
-_KIND_ICON = {"model": "MODEL", "inference": "INFERENCE", "audit": "AUDIT"}
 
 # Newest block first so the page reads top-to-bottom like a feed.
 rendered = 0
@@ -65,7 +93,7 @@ for block_num in range(latest, from_block - 1, -1):
         continue
 
     ts = block.get("timestamp", 0)
-    when = datetime.utcfromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S") if ts else "-"
+    when = format_timestamp(ts, "%Y-%m-%d %H:%M:%S")
     block_hash = block.get("hash")
     parent_hash = block.get("parentHash")
     block_hash = block_hash.hex() if hasattr(block_hash, "hex") else str(block_hash)

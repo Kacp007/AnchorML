@@ -34,8 +34,8 @@ class HuggingFaceCausalLMTrainer(BaseTrainer):
     def framework(self) -> str:
         return "transformers"
 
-    @property
-    def default_params(self) -> Dict[str, Any]:
+    @classmethod
+    def default_params(cls) -> Dict[str, Any]:
         return {
             "base_model": "distilgpt2",
             "epochs": 1,
@@ -66,7 +66,7 @@ class HuggingFaceCausalLMTrainer(BaseTrainer):
             TrainingArguments,
         )
 
-        merged = {**self.default_params, **kwargs}
+        merged = {**self.default_params(), **kwargs}
         base_model = merged["base_model"]
         text_col = merged["text_column"]
         block_size = merged["block_size"]

@@ -7,13 +7,12 @@ Run ``python cli.py --help`` for usage.
 import json
 import logging
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 
 import click
 
-from blockchain_service import BlockchainService
-from config import Config
-from hash_calculator import HashCalculator
+from core.blockchain import BlockchainService
+from core.config import Config
 from inference import InferenceService
 from training import TrainingService, list_trainers, get_trainer_class
 
@@ -29,6 +28,15 @@ def _setup_logging(verbose: bool) -> None:
 
 def _bc() -> BlockchainService:
     return BlockchainService()
+
+
+def _fmt_ts(ts: int) -> str:
+    return datetime.fromtimestamp(int(ts), tz=timezone.utc).strftime("%Y-%m-%d %H:%M") if ts else "-"
+
+
+def _fmt_accuracy(basis_points: int) -> str:
+    """Generative models register accuracy 0; show n/a instead of 0.00%."""
+    return "n/a" if not basis_points or basis_points <= 0 else f"{basis_points / 100:.2f}%"
 
 
 def _parse_params(raw: tuple) -> dict:
@@ -113,7 +121,7 @@ def cmd_list_trainers():
     click.echo(f"{len(keys)} training backends available:\n")
     for key in keys:
         cls = get_trainer_class(key)
-        defaults = cls(models_dir=Config.MODELS_DIR).default_params
+        defaults = cls.default_params()
         click.echo(f"  {key}")
         for k, v in defaults.items():
             click.echo(f"    {k} = {v}")
@@ -126,13 +134,24 @@ def cmd_list_trainers():
 @cli.command()
 @click.option("--model-id", type=int, default=1, help="Numeric on-chain model ID (uint256)")
 @click.option("--query", "-q", required=True, help="Question / input text")
-@click.option("--backend", type=click.Choice(["huggingface", "openai"]), default="huggingface")
+@click.option("--backend", type=click.Choice(["huggingface", "local", "openai"]), default="huggingface")
+@click.option("--hf-model", default="google/flan-t5-small", help="HF Hub model id (huggingface backend)")
+@click.option("--local-model", default="", help="Trained model name/path under models/ (local backend)")
+@click.option("--openai-model", default=None, help="OpenAI chat model (openai backend; overrides OPENAI_MODEL)")
 @click.option("--store/--no-store", default=True, help="Store record on blockchain")
-def infer(model_id, query, backend, store):
+def infer(model_id, query, backend, hf_model, local_model, openai_model, store):
     """Run AI inference, hash I/O, and store on blockchain."""
     bc = _bc() if store else None
     svc = InferenceService(blockchain_service=bc)
-    result = svc.run(query, model_id=model_id, backend=backend, store_on_chain=store)
+    result = svc.run(
+        query,
+        model_id=model_id,
+        backend=backend,
+        store_on_chain=store,
+        hf_model_id=hf_model,
+        local_model_path=local_model,
+        openai_model=openai_model,
+    )
 
     click.echo(f"Question:    {result.question}")
     click.echo(f"Answer:      {result.answer}")
@@ -179,12 +198,11 @@ def list_models(owner):
         m = bc.get_model(mid)
         if owner and m.owner.lower() != owner.lower():
             continue
-        ts = datetime.utcfromtimestamp(m.timestamp).strftime("%Y-%m-%d %H:%M")
         status = "active" if m.is_active else "inactive"
         click.echo(
             f"[{m.model_id}] {m.model_name} v{m.model_version}  "
-            f"type={m.model_type}  acc={m.accuracy / 100:.2f}%  "
-            f"owner={m.owner[:10]}...  {ts}  [{status}]"
+            f"type={m.model_type}  acc={_fmt_accuracy(m.accuracy)}  "
+            f"owner={m.owner[:10]}...  {_fmt_ts(m.timestamp)}  [{status}]"
         )
 
 
@@ -205,10 +223,9 @@ def list_records(user):
         r = bc.get_inference(rid)
         if user and r.user.lower() != user.lower():
             continue
-        ts = datetime.utcfromtimestamp(r.timestamp).strftime("%Y-%m-%d %H:%M")
         click.echo(
             f"[{r.record_id}] model={r.model_id}  user={r.user[:10]}...  "
-            f"in={r.input_hash[:16]}...  out={r.output_hash[:16]}...  {ts}"
+            f"in={r.input_hash[:16]}...  out={r.output_hash[:16]}...  {_fmt_ts(r.timestamp)}"
         )
 
 

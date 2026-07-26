@@ -2,7 +2,7 @@
 
 import logging
 
-from config import Config
+from core.config import Config
 from inference.base import BaseInferenceBackend
 from inference.registry import register
 
@@ -18,9 +18,11 @@ class OpenAIBackend(BaseInferenceBackend):
 
         from openai import OpenAI
 
+        model = (kwargs.get("openai_model") or "").strip() or Config.OPENAI_MODEL
+
         client = OpenAI(api_key=Config.OPENAI_API_KEY)
         response = client.chat.completions.create(
-            model="gpt-3.5-turbo",
+            model=model,
             messages=[{"role": "user", "content": query}],
             max_tokens=512,
         )

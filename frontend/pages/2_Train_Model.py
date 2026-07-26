@@ -1,18 +1,22 @@
 """Train Model -- task-driven training with provenance and on-chain registration."""
 
-import sys
-from pathlib import Path
-
-_FRONTEND_DIR = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(_FRONTEND_DIR.parent / "backend"))
-sys.path.insert(0, str(_FRONTEND_DIR))
+import json
+import bootstrap  # noqa: F401  -- sets sys.path (backend + frontend)
 
 import streamlit as st
 
-from blockchain_service import BlockchainService
-from config import Config
+from core.config import Config
 from training import TrainingService, get_trainer_class, list_trainers
-from components.ui import friendly_error, page_header, section, validate_label
+from components.ui import (
+    friendly_error,
+    get_bc,
+    has_gpu,
+    hub_repo_feedback,
+    page_header,
+    section,
+    validate_label,
+)
+from components.wallet import begin_wallet_transaction, poll_wallet_transaction
 
 # Group registered trainers by framework family for the UI.
 _SKLEARN_KEYS = sorted(k for k in list_trainers() if k.startswith("sklearn/"))
@@ -23,6 +27,154 @@ _HF_LABELS = {
     "huggingface/seq2seq": "Text-to-text / seq2seq (T5, FLAN-T5)",
     "huggingface/causal-lm": "Text generation / causal LM (GPT-2)",
 }
+
+# Sane preset combos so users cannot pick absurd values that overfit or run
+# forever. "Custom" unlocks the individual sliders.
+_HF_PRESETS = {
+    "Fast": {"epochs": 1, "batch_size": 16, "learning_rate": 5e-5},
+    "Balanced": {"epochs": 2, "batch_size": 8, "learning_rate": 3e-5},
+    "Thorough": {"epochs": 4, "batch_size": 8, "learning_rate": 2e-5},
+}
+
+_LR_OPTIONS = [1e-5, 2e-5, 3e-5, 5e-5, 1e-4, 2e-4, 3e-4, 5e-4, 1e-3]
+
+def _clamp(value, lo, hi):
+    try:
+        return max(lo, min(hi, type(lo)(value)))
+    except (TypeError, ValueError):
+        return lo
+
+
+def _nearest(options, value):
+    """Snap *value* to the closest entry in *options* (for select_slider)."""
+    try:
+        return min(options, key=lambda o: abs(o - float(value)))
+    except (TypeError, ValueError):
+        return options[0]
+
+
+def _with_default(options, default):
+    """Return sorted options guaranteed to contain *default* (exact match)."""
+    try:
+        return sorted(set(options) | {type(options[0])(default)})
+    except (TypeError, ValueError):
+        return sorted(options)
+
+
+def _render_generic_param(pname, pdefault, key, float_format="%.6f"):
+    """Fallback widget for a parameter without a bespoke renderer."""
+    if isinstance(pdefault, bool):
+        return st.checkbox(pname, value=pdefault, key=key)
+    if isinstance(pdefault, float):
+        return st.number_input(pname, value=float(pdefault), format=float_format, key=key)
+    if isinstance(pdefault, int):
+        return st.number_input(pname, value=int(pdefault), step=1, min_value=1, key=key)
+    return st.text_input(pname, value=str(pdefault), key=key)
+
+
+def _render_hf_param(pname, pdefault, key_prefix):
+    """Render one Hugging Face hyper-parameter as a bounded, explained widget."""
+    key = f"{key_prefix}_{pname}"
+    if pname == "epochs":
+        return st.slider(
+            "Training epochs", 1, 10, int(_clamp(pdefault, 1, 10)), 1, key=key,
+            help="One epoch = one full pass over the data. More epochs can improve "
+            "the fit but risk overfitting and take longer.",
+        )
+    if pname == "batch_size":
+        opts = [1, 2, 4, 8, 16, 32]
+        return st.select_slider(
+            "Batch size", opts, value=_nearest(opts, int(pdefault)), key=key,
+            help="Examples processed per step. Larger = faster but needs more "
+            "memory; smaller = less memory but noisier updates.",
+        )
+    if pname == "learning_rate":
+        opts = _with_default(_LR_OPTIONS, float(pdefault))
+        return st.select_slider(
+            "Learning rate", opts, value=_nearest(opts, float(pdefault)),
+            format_func=lambda v: f"{v:.0e}", key=key,
+            help="Step size for weight updates. Too high diverges, too low learns "
+            "slowly. 2e-5 to 5e-5 is typical for transformer fine-tuning.",
+        )
+    if pname in ("max_source_length", "max_target_length", "block_size"):
+        ranges = {
+            "max_source_length": (32, 512, 32),
+            "max_target_length": (8, 256, 8),
+            "block_size": (32, 512, 32),
+        }
+        lo, hi, step = ranges[pname]
+        return st.slider(
+            pname.replace("_", " "), lo, hi, int(_clamp(pdefault, lo, hi)), step, key=key,
+            help="Maximum number of tokens kept. Longer captures more context but "
+            "uses more memory and time.",
+        )
+    if pname.endswith("column"):
+        return st.text_input(
+            pname.replace("_", " "), value=str(pdefault), key=key,
+            help="Name of the dataset column to read this field from.",
+        )
+    return _render_generic_param(pname, pdefault, key)
+
+
+def _render_sklearn_param(pname, pdefault, key_prefix):
+    """Render one sklearn hyper-parameter as a bounded, explained widget."""
+    key = f"{key_prefix}_{pname}"
+    if pname == "max_features":
+        return st.slider(
+            "TF-IDF max features", 1000, 50000, int(_clamp(pdefault, 1000, 50000)),
+            1000, key=key,
+            help="Size of the vocabulary kept by TF-IDF. Higher captures more words "
+            "but adds noise and memory.",
+        )
+    if pname == "C":
+        opts = _with_default([0.01, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0], float(pdefault))
+        return st.select_slider(
+            "C (inverse regularisation)", opts, value=_nearest(opts, float(pdefault)),
+            format_func=lambda v: f"{v:g}", key=key,
+            help="Higher C fits the training data harder (risk of overfitting); "
+            "lower C regularises more.",
+        )
+    if pname == "alpha":
+        opts = _with_default([0.01, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0], float(pdefault))
+        return st.select_slider(
+            "alpha (smoothing)", opts, value=_nearest(opts, float(pdefault)),
+            format_func=lambda v: f"{v:g}", key=key,
+            help="Additive (Laplace) smoothing. Higher = smoother, less overfit.",
+        )
+    if pname == "n_estimators":
+        return st.slider(
+            "Number of trees", 50, 500, int(_clamp(pdefault, 50, 500)), 50, key=key,
+            help="More trees usually help up to a point, after which they mainly "
+            "cost training time.",
+        )
+    if pname == "learning_rate":
+        opts = _with_default([0.01, 0.05, 0.1, 0.2, 0.3], float(pdefault))
+        return st.select_slider(
+            "Learning rate", opts, value=_nearest(opts, float(pdefault)),
+            format_func=lambda v: f"{v:g}", key=key,
+            help="Shrinks each tree's contribution. Lower generalises better but "
+            "needs more trees.",
+        )
+    return _render_generic_param(pname, pdefault, key, float_format="%.4f")
+
+
+def _show_result_metrics(result):
+    """Display the metrics that actually matter for the trained task."""
+    metrics = result.metrics or {}
+    c1, c2, c3 = st.columns(3)
+    if result.task_type == "text-classification":
+        c1.metric("Accuracy", f"{result.accuracy:.4f}")
+        c2.metric("F1 score", f"{result.f1:.4f}")
+        c3.metric("Task", result.task_type)
+    else:
+        numeric = [(k, v) for k, v in metrics.items() if isinstance(v, (int, float))]
+        # Prefer loss / perplexity style metrics for generative tasks.
+        priority = ("perplexity", "eval_loss", "train_loss", "loss")
+        numeric.sort(key=lambda kv: (priority.index(kv[0]) if kv[0] in priority else 99))
+        for col, (k, v) in zip((c1, c2), numeric[:2]):
+            col.metric(k.replace("_", " "), f"{v:.4f}")
+        c3.metric("Task", result.task_type)
+
 
 page_header(
     "Train model",
@@ -60,67 +212,84 @@ with col1:
             help="The task family selects the right training adapter.",
         )
 
+    st.session_state.setdefault("train_dataset", "imdb")
     dataset = st.text_input(
         "Training dataset (Hugging Face Hub ID)",
-        value="imdb",
+        key="train_dataset",
         help=(
             "Dataset id for `datasets.load_dataset(...)`, e.g. imdb, ag_news. "
-            "Must expose `train`/`test` with columns text and label."
+            "Classification/seq2seq use the `train` and `test` splits; causal-LM "
+            "uses only `train`. Column names for seq2seq/causal-LM are "
+            "configurable in Advanced hyper-parameters."
         ),
     )
-    max_samples = st.number_input(
+    hub_repo_feedback(dataset, "dataset")
+    max_samples = st.slider(
         "Max samples", min_value=100, max_value=50000, value=2000, step=100,
-        help="More samples improve accuracy but lengthen training.",
+        help="How many rows to load per split. More samples improve accuracy but "
+        "lengthen training time.",
     )
 
 with col2:
     is_hf = family == "huggingface"
     extra_params = {}
+    defaults = get_trainer_class(backend).default_params()
 
     if is_hf:
-        defaults = get_trainer_class(backend)(models_dir=Config.MODELS_DIR).default_params
+        if not has_gpu():
+            st.warning(
+                "No GPU detected -- transformer fine-tuning runs on CPU and can be "
+                "slow. Use a small base model, few epochs, and a modest sample count.",
+                icon="⚠️",
+            )
+        # Key the field per task so switching tasks shows that task's default.
+        bm_key = f"base_model_{backend}"
+        st.session_state.setdefault(
+            bm_key, str(defaults.get("base_model", "distilbert-base-uncased"))
+        )
         base_model = st.text_input(
             "Pretrained model to fine-tune (Hub ID)",
-            value=str(defaults.get("base_model", "distilbert-base-uncased")),
-            help="Any Hub checkpoint compatible with the selected task.",
+            key=bm_key,
+            help="A pretrained checkpoint from the Hugging Face Hub (e.g. "
+            "distilbert-base-uncased) that this task fine-tunes. It must match the "
+            "selected task's architecture: classification, seq2seq, or causal-LM.",
         )
+        hub_repo_feedback(base_model, "model")
         extra_params["base_model"] = base_model
-        with st.expander("Hyper-parameters"):
-            for pname, pdefault in defaults.items():
-                if pname == "base_model":
-                    continue
-                if isinstance(pdefault, bool):
-                    extra_params[pname] = st.checkbox(pname, value=pdefault, key=f"hp_{pname}")
-                elif isinstance(pdefault, float):
-                    extra_params[pname] = st.number_input(
-                        pname, value=float(pdefault), format="%.6f", key=f"hp_{pname}"
-                    )
-                elif isinstance(pdefault, int):
-                    extra_params[pname] = st.number_input(
-                        pname, value=int(pdefault), step=1, key=f"hp_{pname}"
-                    )
-                else:
-                    extra_params[pname] = st.text_input(
-                        pname, value=str(pdefault), key=f"hp_{pname}"
+
+        preset = st.radio(
+            "Training preset", ["Balanced", "Fast", "Thorough", "Custom"],
+            horizontal=True,
+            help="Presets pick sane epochs / batch size / learning rate so training "
+            "stays useful and quick. Choose Custom to tune them yourself.",
+        )
+        if preset != "Custom":
+            chosen = _HF_PRESETS[preset]
+            extra_params.update(chosen)
+            st.caption(
+                f"epochs={chosen['epochs']} · batch_size={chosen['batch_size']} · "
+                f"learning_rate={chosen['learning_rate']:.0e}"
+            )
+        else:
+            for pname in ("epochs", "batch_size", "learning_rate"):
+                if pname in defaults:
+                    extra_params[pname] = _render_hf_param(pname, defaults[pname], f"hp_{backend}")
+
+        advanced = [
+            p for p in defaults
+            if p not in ("base_model", "epochs", "batch_size", "learning_rate")
+        ]
+        if advanced:
+            with st.expander("Advanced hyper-parameters"):
+                for pname in advanced:
+                    extra_params[pname] = _render_hf_param(
+                        pname, defaults[pname], f"hp_{backend}"
                     )
     else:
-        defaults = get_trainer_class(backend)(models_dir=Config.MODELS_DIR).default_params
         base_model = "tfidf"
         st.caption(f"Hyper-parameters for {backend.split('/', 1)[1]}")
         for pname, pdefault in defaults.items():
-            if pname == "max_features":
-                extra_params[pname] = st.number_input(
-                    "TF-IDF max features", min_value=100, max_value=50000,
-                    value=int(pdefault), step=100, key=f"hp_{pname}",
-                )
-            elif isinstance(pdefault, float):
-                extra_params[pname] = st.number_input(
-                    pname, value=float(pdefault), format="%.4f", key=f"hp_{pname}"
-                )
-            elif isinstance(pdefault, int):
-                extra_params[pname] = st.number_input(
-                    pname, value=int(pdefault), step=1, key=f"hp_{pname}"
-                )
+            extra_params[pname] = _render_sklearn_param(pname, pdefault, f"hp_{backend}")
 
     model_name = st.text_input(
         "Output name (local file prefix)", value="text_clf",
@@ -154,23 +323,41 @@ if push_hub and is_hf:
         help="Leave empty to use HUGGINGFACE_TOKEN from the environment.",
     )
 
+# ---- Complete a browser-signed registration from a previous rerun ----
+registration_tx = poll_wallet_transaction("register-model")
+if registration_tx.status == "pending":
+    st.info("Confirm model registration in MetaMask.")
+elif registration_tx.status == "error":
+    st.error(f"Registration transaction rejected: {registration_tx.error}")
+elif registration_tx.status == "success":
+    try:
+        bc = get_bc()
+        receipt = bc.wait_for_transaction(registration_tx.tx_hash)
+        outcome = st.session_state.get("last_training_outcome")
+        if outcome and outcome.registration:
+            outcome.registration.model_id = bc.model_id_from_last_receipt()
+            outcome.registration.tx_hash = registration_tx.tx_hash
+            outcome.registration.gas = receipt.as_dict()
+        st.rerun()
+    except Exception as exc:
+        st.error(friendly_error(exc))
+
 # ---- Train ----
 if st.button("Train", type="primary", use_container_width=True):
     errors = []
     if not (dataset or "").strip():
         errors.append("Dataset cannot be empty.")
     for value, field in ((model_name, "Model name"), (model_version, "Model version")):
-        e = validate_label(value, field)
-        if e:
-            errors.append(e)
+        error = validate_label(value, field)
+        if error:
+            errors.append(error)
     if is_hf and not (extra_params.get("base_model") or "").strip():
         errors.append("Base model cannot be empty for the Hugging Face backend.")
     if push_hub and is_hf and not (hub_repo_id or "").strip():
         errors.append("Hub repo id is required when pushing to the Hub.")
-
     if errors:
-        for msg in errors:
-            st.error(msg)
+        for message in errors:
+            st.error(message)
         st.stop()
 
     kwargs = dict(extra_params)
@@ -181,21 +368,13 @@ if st.button("Train", type="primary", use_container_width=True):
             "hub_token": (hub_token or "").strip() or None,
         })
 
-    bc = None
-    if register:
-        try:
-            bc = BlockchainService()
-        except Exception as e:
-            st.warning(f"Blockchain unavailable, training without registration: {friendly_error(e)}")
-
-    svc = TrainingService(blockchain_service=bc, models_dir=Config.MODELS_DIR)
-
+    svc = TrainingService(blockchain_service=None, models_dir=Config.MODELS_DIR)
     with st.status("Training in progress…", expanded=True) as status:
         status.write("Loading dataset and training (this may take a while)…")
         try:
             outcome = svc.train_and_register(
                 backend=backend,
-                register=register and bc is not None,
+                register=register,
                 description=f"Trained on {dataset} ({max_samples} samples)",
                 dataset_name=dataset.strip(),
                 max_samples=int(max_samples),
@@ -203,23 +382,45 @@ if st.button("Train", type="primary", use_container_width=True):
                 model_version=model_version.strip(),
                 **kwargs,
             )
-        except Exception as e:
+        except Exception as exc:
             status.update(label="Training failed", state="error")
-            st.error(friendly_error(e))
+            st.error(friendly_error(exc))
             st.stop()
         status.update(label="Training complete", state="complete", expanded=False)
 
+    st.session_state["last_training_outcome"] = outcome
+    if register and outcome.registration:
+        result = outcome.training
+        reg = outcome.registration
+        try:
+            bc = get_bc()
+            tx = bc.build_register_model_transaction(
+                model_name=result.model_name,
+                model_version=result.model_version,
+                model_hash=result.model_hash,
+                dataset_hash=result.dataset_hash,
+                training_params=json.dumps(result.training_params),
+                accuracy=int(result.accuracy * 10000),
+                model_type=result.model_type,
+                description=f"Trained on {dataset} ({max_samples} samples)",
+                provenance_hash=reg.provenance_hash,
+                metadata_uri=reg.metadata_uri,
+            )
+            begin_wallet_transaction("register-model", tx)
+        except Exception as exc:
+            st.error(friendly_error(exc))
+
+outcome = st.session_state.get("last_training_outcome")
+if outcome:
     result = outcome.training
     st.success("Training complete.")
-
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Accuracy", f"{result.accuracy:.4f}")
-    c2.metric("F1 score", f"{result.f1:.4f}")
-    c3.metric("Task", result.task_type)
-
+    _show_result_metrics(result)
     if result.metrics:
-        st.caption("Metrics: " + ", ".join(f"{k}={v:.4f}" for k, v in result.metrics.items()))
-
+        with st.expander("All metrics"):
+            st.json({
+                key: (round(value, 6) if isinstance(value, (int, float)) else value)
+                for key, value in result.metrics.items()
+            })
     with st.expander("Provenance (hashes, artifact, parameters)", expanded=True):
         st.code(
             f"Model hash:      {result.model_hash}\n"
@@ -229,7 +430,6 @@ if st.button("Train", type="primary", use_container_width=True):
             f"Framework/base:  {result.framework} / {result.base_model}"
         )
         st.json(result.training_params)
-
     reg = outcome.registration
     if reg:
         if reg.model_id is not None:
@@ -242,8 +442,4 @@ if st.button("Train", type="primary", use_container_width=True):
             f"Provenance hash: {reg.provenance_hash}\n"
             f"Metadata URI:    {reg.metadata_uri}\n"
             f"Manifest:        {reg.manifest_path}"
-        )
-        st.info(
-            "Save the Model hash above -- you can re-verify the artifact later "
-            "on the Verify page."
         )

@@ -34,8 +34,8 @@ class HuggingFaceSeq2SeqTrainer(BaseTrainer):
     def framework(self) -> str:
         return "transformers"
 
-    @property
-    def default_params(self) -> Dict[str, Any]:
+    @classmethod
+    def default_params(cls) -> Dict[str, Any]:
         return {
             "base_model": "google/flan-t5-small",
             "epochs": 1,
@@ -66,7 +66,7 @@ class HuggingFaceSeq2SeqTrainer(BaseTrainer):
             Seq2SeqTrainingArguments,
         )
 
-        merged = {**self.default_params, **kwargs}
+        merged = {**self.default_params(), **kwargs}
         base_model = merged["base_model"]
         in_col = merged["input_column"]
         tgt_col = merged["target_column"]

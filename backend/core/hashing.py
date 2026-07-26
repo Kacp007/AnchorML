@@ -42,15 +42,6 @@ def sha256_file(path: Union[str, Path]) -> str:
     return h.hexdigest()
 
 
-def md5_file(path: Union[str, Path]) -> str:
-    """Streamed MD5 of a file's contents (kept for backward compatibility)."""
-    h = hashlib.md5()
-    with open(path, "rb") as f:
-        for block in iter(lambda: f.read(_CHUNK), b""):
-            h.update(block)
-    return h.hexdigest()
-
-
 # ----------------------------------------------------------------------
 # Structured digests
 # ----------------------------------------------------------------------
@@ -80,12 +71,32 @@ def sha256_texts(texts: Iterable[str]) -> str:
     return sha256_text("\n".join(texts))
 
 
-def sha256_directory(directory: Union[str, Path]) -> str:
+# Files the Hugging Face Hub adds to a snapshot that are not part of the model
+# artifact itself (a model card it auto-generates, git/LFS bookkeeping, caches).
+# Excluding them lets a locally-saved model and its Hub snapshot hash identically,
+# so artifact verification of a pushed model does not spuriously fail.
+_ARTIFACT_IGNORE = frozenset({"README.md", ".gitattributes"})
+
+
+def _is_ignored_artifact_part(rel_posix: str) -> bool:
+    parts = rel_posix.split("/")
+    # Any hidden directory/file (e.g. .cache, .git, .gitattributes) or known
+    # non-artifact files are skipped.
+    if any(part.startswith(".") for part in parts):
+        return True
+    return rel_posix in _ARTIFACT_IGNORE
+
+
+def sha256_directory(directory: Union[str, Path], *, canonical_artifact: bool = True) -> str:
     """Deterministic SHA-256 over every file in a directory tree.
 
     Files are visited in sorted order of their POSIX relative path. For each
     file both the relative path and the file content are folded into the
     digest, so renaming a file changes the hash.
+
+    When *canonical_artifact* is True (the default) Hub-added bookkeeping files
+    (model card, ``.gitattributes``, hidden caches) are ignored so the hash is
+    stable whether the model is read from a local folder or a Hub snapshot.
     """
     root = Path(directory)
     h = hashlib.sha256()
@@ -93,6 +104,8 @@ def sha256_directory(directory: Union[str, Path]) -> str:
         if not p.is_file():
             continue
         rel = p.relative_to(root).as_posix()
+        if canonical_artifact and _is_ignored_artifact_part(rel):
+            continue
         h.update(rel.encode("utf-8"))
         h.update(b"\0")
         with open(p, "rb") as f:
@@ -108,20 +121,8 @@ def sha256_path(path: Union[str, Path]) -> str:
 
 
 # ----------------------------------------------------------------------
-# Verification + conversions
+# Conversions
 # ----------------------------------------------------------------------
-
-def verify_file_hash(
-    path: Union[str, Path], expected_hash: str, algorithm: str = "sha256"
-) -> bool:
-    if algorithm.lower() == "sha256":
-        actual = sha256_file(path)
-    elif algorithm.lower() == "md5":
-        actual = md5_file(path)
-    else:
-        raise ValueError(f"Unsupported algorithm: {algorithm}")
-    return actual.lower() == expected_hash.lower().replace("0x", "")
-
 
 def hash_to_bytes32(hash_hex: str) -> bytes:
     """Convert a hex hash string to raw 32 bytes (for Solidity ``bytes32``)."""
@@ -153,18 +154,6 @@ class HashCalculator:
     @staticmethod
     def compute_sha256_from_bytes(data: bytes) -> str:
         return sha256_bytes(data)
-
-    @staticmethod
-    def compute_md5(file_path: Union[str, Path]) -> str:
-        return md5_file(file_path)
-
-    @staticmethod
-    def verify_hash(
-        file_path: Union[str, Path],
-        expected_hash: str,
-        algorithm: str = "sha256",
-    ) -> bool:
-        return verify_file_hash(file_path, expected_hash, algorithm)
 
     @staticmethod
     def hash_to_bytes32(hash_hex: str) -> bytes:

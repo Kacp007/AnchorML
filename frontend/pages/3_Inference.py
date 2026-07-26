@@ -1,17 +1,22 @@
 """Inference -- send a query to AI and store the hash on-chain."""
 
-import sys
-from datetime import datetime
-from pathlib import Path
-
-_FRONTEND_DIR = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(_FRONTEND_DIR.parent / "backend"))
-sys.path.insert(0, str(_FRONTEND_DIR))
+import bootstrap  # noqa: F401  -- sets sys.path (backend + frontend)
 
 import streamlit as st
-from blockchain_service import BlockchainService
+
 from inference import InferenceService
-from components.ui import friendly_error, hash_field, page_header, short_hash
+from components.ui import (
+    friendly_error,
+    get_bc,
+    hash_field,
+    hub_repo_feedback,
+    format_timestamp,
+    model_picker,
+    node_status,
+    page_header,
+    short_hash,
+)
+from components.wallet import begin_wallet_transaction, poll_wallet_transaction
 
 page_header(
     "Inference",
@@ -21,6 +26,15 @@ page_header(
     "models perform text classification.",
 )
 
+try:
+    bc = get_bc()
+except Exception as e:
+    st.error(friendly_error(e))
+    st.stop()
+
+if not node_status(bc):
+    st.stop()
+
 # ---- Backend selection ----
 backend = st.selectbox(
     "Inference backend",
@@ -28,7 +42,8 @@ backend = st.selectbox(
     help=(
         "**Hugging Face** -- seq2seq model from HF Hub (default: FLAN-T5-small). "
         "First run downloads weights.  \n"
-        "**Local** -- a model you trained on the Train page (sklearn or HF classification).  \n"
+        "**Local** -- a model you trained on the Train page (sklearn, HF "
+        "classification, seq2seq, or causal-LM).  \n"
         "**OpenAI** -- ChatGPT API; requires `OPENAI_API_KEY` in environment."
     ),
 )
@@ -36,6 +51,9 @@ backend = st.selectbox(
 # ---- Backend-specific options ----
 hf_model_id = "google/flan-t5-small"
 local_model_path = ""
+openai_model = None
+
+_OPENAI_MODELS = ["gpt-4o-mini", "gpt-4o", "gpt-3.5-turbo", "Custom…"]
 
 if backend == "huggingface":
     hf_model_id = st.text_input(
@@ -46,6 +64,7 @@ if backend == "huggingface":
             "Examples: `google/flan-t5-small`, `google/flan-t5-base`."
         ),
     )
+    hub_repo_feedback(hf_model_id, "model")
 elif backend == "local":
     local_models = InferenceService.list_local_models()
     if not local_models:
@@ -56,29 +75,38 @@ elif backend == "local":
             local_models,
             help="Models saved by the Train page (`.joblib` = sklearn, directory = HF fine-tuned).",
         )
+elif backend == "openai":
+    _choice = st.selectbox(
+        "OpenAI model",
+        _OPENAI_MODELS,
+        help="Which ChatGPT model answers the question. Requires OPENAI_API_KEY "
+        "in the environment.",
+    )
+    if _choice == "Custom…":
+        openai_model = st.text_input(
+            "Custom OpenAI model id", value="",
+            placeholder="e.g. gpt-4.1-mini",
+            help="Any chat-completions model your API key can access.",
+        )
+    else:
+        openai_model = _choice
 
 # ---- On-chain model ID ----
-try:
-    _bc_temp = BlockchainService()
-    _model_count = _bc_temp.get_model_count()
-except Exception:
-    _model_count = 0
+st.caption(
+    "The on-chain model ID below is an **audit tag** stored alongside the "
+    "inference hashes. It records *which registered model you are attributing "
+    "this query to* -- it is not used to compute the answer and (for OpenAI/HF "
+    "Hub backends) is not checked against the model that actually ran. "
+    "Verification proves the question/answer were not tampered with, not which "
+    "model produced them."
+)
 
-if _model_count > 0:
-    _model_options = {}
-    for mid in range(1, _model_count + 1):
-        try:
-            m = _bc_temp.get_model(mid)
-            _model_options[f"{mid}: {m.model_name} v{m.model_version}"] = mid
-        except Exception:
-            _model_options[f"{mid}: (unknown)"] = mid
-    selected_model_label = st.selectbox(
-        "On-chain model ID",
-        list(_model_options.keys()),
-        help="Registered model whose ID will be stored with this inference record.",
-    )
-    model_id = _model_options[selected_model_label]
-else:
+picked = model_picker(
+    bc,
+    "On-chain model ID",
+    help="Registered model whose ID will be stored with this inference record.",
+)
+if picked is None:
     model_id = st.number_input(
         "On-chain model ID",
         min_value=1,
@@ -86,38 +114,73 @@ else:
         step=1,
         help="No registered models found. Register one on the Train page first.",
     )
+else:
+    model_id = picked
 
 query = st.text_area("Your question", placeholder="Is this a positive review?")
+
+inference_tx = poll_wallet_transaction("store-inference")
+if inference_tx.status == "pending":
+    st.info("Confirm storing the inference hashes in MetaMask.")
+elif inference_tx.status == "error":
+    st.error(f"Inference transaction rejected: {inference_tx.error}")
+elif inference_tx.status == "success":
+    try:
+        receipt = bc.wait_for_transaction(inference_tx.tx_hash)
+        result = st.session_state.get("last_inference_result")
+        if result:
+            result.tx_hash = inference_tx.tx_hash
+            result.record_id = bc.record_id_from_last_receipt()
+            st.session_state["last_inference"] = {
+                "record_id": result.record_id,
+                "question": result.question,
+                "answer": result.answer,
+            }
+            st.session_state["last_inference_gas"] = receipt.gas_used
+        st.rerun()
+    except Exception as exc:
+        st.error(friendly_error(exc))
 
 if st.button("Send", type="primary") and query.strip():
     if backend == "local" and not local_model_path:
         st.error("Select a trained model first.")
         st.stop()
 
-    try:
-        bc = BlockchainService()
-        svc = InferenceService(blockchain_service=bc)
-    except Exception as e:
-        st.error(f"Service init failed: {e}")
-        st.stop()
+    svc = InferenceService(blockchain_service=None)
 
     progress = st.progress(0)
     with st.status("Running inference…", expanded=True) as status:
         status.write("Loading model (first run may download weights)…")
         progress.progress(10)
-        result = svc.run(
-            query.strip(),
-            model_id=int(model_id),
-            backend=backend,
-            store_on_chain=True,
-            hf_model_id=hf_model_id,
-            local_model_path=local_model_path,
-        )
+        try:
+            result = svc.run(
+                query.strip(),
+                model_id=int(model_id),
+                backend=backend,
+                store_on_chain=False,
+                hf_model_id=hf_model_id,
+                local_model_path=local_model_path,
+                openai_model=openai_model,
+            )
+        except Exception as e:
+            status.update(label="Inference failed", state="error")
+            st.error(friendly_error(e))
+            st.stop()
         progress.progress(85)
-        status.write("Hashes computed and record stored on-chain.")
+        status.write("Hashes computed. Preparing MetaMask transaction…")
         progress.progress(100)
-        status.update(label="Done", state="complete", expanded=False)
+        status.update(label="Inference complete", state="complete", expanded=False)
+    st.session_state["last_inference_result"] = result
+    try:
+        tx = bc.build_store_inference_transaction(
+            int(model_id), result.input_hash, result.output_hash
+        )
+        begin_wallet_transaction("store-inference", tx)
+    except Exception as exc:
+        st.error(friendly_error(exc))
 
+result = st.session_state.get("last_inference_result")
+if result:
     st.subheader("Response")
     st.write(result.answer)
 
@@ -129,16 +192,18 @@ if st.button("Send", type="primary") and query.strip():
         hash_field("TX hash", result.tx_hash or "")
         hash_field("Record ID", str(result.record_id or ""))
 
-    st.info(
-        f"Save **Record ID {result.record_id}** -- you will need it on the "
-        f"**Verify** page to confirm this answer has not been tampered with."
-    )
+    if result.record_id:
+        st.info(
+            f"Saved as **Record ID {result.record_id}**. Open the **Verify** "
+            "page to confirm integrity."
+        )
+    else:
+        st.warning("The AI result is ready, but its on-chain transaction is not complete.")
 
 # ---- History ----
 st.divider()
 st.subheader("Recent inference records")
 try:
-    bc = BlockchainService()
     count = bc.get_inference_count()
     if count == 0:
         st.caption("No records yet.")
@@ -152,9 +217,7 @@ try:
                 "Model ID": r.model_id,
                 "Input hash": short_hash(r.input_hash, 20, 4),
                 "Output hash": short_hash(r.output_hash, 20, 4),
-                "Time": datetime.utcfromtimestamp(r.timestamp).strftime(
-                    "%Y-%m-%d %H:%M"
-                ),
+                "Time": format_timestamp(r.timestamp),
             })
         st.dataframe(rows, use_container_width=True)
 except Exception as e:

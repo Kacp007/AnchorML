@@ -12,10 +12,15 @@ const META_URI = "ipfs://manifest";
 
 async function deploy(contractName) {
   const { ethers } = await network.connect();
+  const [deployer, auditor] = await ethers.getSigners();
+  const AccessFactory = await ethers.getContractFactory("AccessRegistry");
+  const access = await AccessFactory.deploy(deployer.address, auditor.address);
+  await access.waitForDeployment();
+
   const Factory = await ethers.getContractFactory(contractName);
-  const instance = await Factory.deploy();
+  const instance = await Factory.deploy(await access.getAddress());
   await instance.waitForDeployment();
-  return { instance, ethers };
+  return { instance, ethers, access };
 }
 
 // ── AIModelRegistry ───────────────────────────────────────────────────────────
@@ -111,11 +116,27 @@ describe("AIModelRegistry", function () {
     const ids = await instance.getModelsByOwner(owner.address);
     expect(ids.length).to.equal(2);
   });
+
+  it("should reject model registration from a read-only user", async function () {
+    const { instance, ethers } = await deploy("AIModelRegistry");
+    const [, , user] = await ethers.getSigners();
+    await expect(instance.connect(user).registerModel(
+      "Blocked", "1.0", SAMPLE_HASH, DATASET_HASH, "{}", 0, "", "CNN", "", PROV_HASH, META_URI
+    )).to.be.revertedWithCustomError(instance, "AuditorRoleRequired")
+      .withArgs(user.address);
+  });
 });
 
 // ── ModelAudit ────────────────────────────────────────────────────────────────
 describe("ModelAudit", function () {
   const RPT_HASH = "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+
+  it("should make the deployer the role administrator", async function () {
+    const { access, ethers } = await deploy("ModelAudit");
+    const [deployer] = await ethers.getSigners();
+    const adminRole = await access.DEFAULT_ADMIN_ROLE();
+    expect(await access.hasRole(adminRole, deployer.address)).to.equal(true);
+  });
 
   it("should record an audit", async function () {
     const { instance } = await deploy("ModelAudit");
@@ -165,6 +186,39 @@ describe("ModelAudit", function () {
     await (await instance.recordAudit(1, "a", "r", 80, RPT_HASH, true)).wait();
     await (await instance.recordAudit(1, "b", "r", 100, RPT_HASH, true)).wait();
     expect(await instance.getAverageScore(1)).to.equal(90);
+  });
+
+  it("should let admin grant and revoke the auditor role", async function () {
+    const { instance, ethers, access } = await deploy("ModelAudit");
+    const [, , auditor] = await ethers.getSigners();
+    const role = await access.AUDITOR_ROLE();
+
+    await (await access.grantRole(role, auditor.address)).wait();
+    expect(await access.hasRole(role, auditor.address)).to.equal(true);
+    await (await instance.connect(auditor).recordAudit(
+      1, "security", "ok", 90, RPT_HASH, true
+    )).wait();
+
+    await (await access.revokeRole(role, auditor.address)).wait();
+    expect(await access.hasRole(role, auditor.address)).to.equal(false);
+    await expect(
+      instance.connect(auditor).recordAudit(
+        1, "security", "blocked", 90, RPT_HASH, true
+      )
+    ).to.be.revertedWithCustomError(instance, "AuditorRoleRequired")
+      .withArgs(auditor.address);
+  });
+
+  it("should reject an audit from an ordinary user", async function () {
+    const { instance, ethers } = await deploy("ModelAudit");
+    const [, , user] = await ethers.getSigners();
+
+    await expect(
+      instance.connect(user).recordAudit(
+        1, "bias", "not allowed", 50, RPT_HASH, false
+      )
+    ).to.be.revertedWithCustomError(instance, "AuditorRoleRequired")
+      .withArgs(user.address);
   });
 });
 
@@ -240,5 +294,13 @@ describe("InferenceStore", function () {
     await expect(instance.storeRecord(1, INPUT_HASH, OUTPUT_HASH))
       .to.emit(instance, "RecordStored")
       .withArgs(1, await (await (await network.connect()).ethers.getSigners())[0].getAddress(), 1, INPUT_HASH, OUTPUT_HASH, (v) => v > 0n);
+  });
+
+  it("should reject inference storage from a read-only user", async function () {
+    const { instance, ethers } = await deploy("InferenceStore");
+    const [, , user] = await ethers.getSigners();
+    await expect(instance.connect(user).storeRecord(1, INPUT_HASH, OUTPUT_HASH))
+      .to.be.revertedWithCustomError(instance, "AuditorRoleRequired")
+      .withArgs(user.address);
   });
 });
