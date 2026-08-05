@@ -7,12 +7,19 @@ the full flow stays identical and DRY.
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 from core.config import Config
 from provenance import build_model_provenance, provenance_hash, write_manifest
 from training.base import TrainingResult
+from training.benchmark import (
+    update_registration_telemetry,
+    write_training_telemetry,
+)
+from training.params_store import attach_registration, write_params_snapshot
 from training.registry import get_trainer
 
 logger = logging.getLogger(__name__)
@@ -43,7 +50,28 @@ class TrainingService:
 
     def train(self, backend: str, **train_kwargs) -> TrainingResult:
         trainer = get_trainer(backend, models_dir=self._models_dir)
-        return trainer.train(**train_kwargs)
+        started_at = datetime.now(timezone.utc).isoformat()
+        started = time.perf_counter()
+        result = trainer.train(**train_kwargs)
+        result.training_total_ms = (time.perf_counter() - started) * 1000
+        result.training_started_at = started_at
+        result.training_completed_at = datetime.now(timezone.utc).isoformat()
+        try:
+            write_training_telemetry(
+                model_hash=result.model_hash,
+                model_name=result.model_name,
+                model_version=result.model_version,
+                training_total_ms=result.training_total_ms,
+                started_at=result.training_started_at,
+                completed_at=result.training_completed_at,
+            )
+        except Exception:
+            logger.exception("Failed to persist training benchmark telemetry")
+        try:
+            write_params_snapshot(result)
+        except Exception:
+            logger.exception("Failed to persist training parameter snapshot")
+        return result
 
     def register(
         self,
@@ -58,6 +86,15 @@ class TrainingService:
         ref = f"{result.model_name}_v{result.model_version}"
         manifest_path = write_manifest(prov, ref)
         metadata_uri = result.artifact_uri or manifest_path.as_uri()
+
+        try:
+            attach_registration(
+                result.model_hash,
+                provenance_hash=prov_hash,
+                metadata_uri=metadata_uri,
+            )
+        except Exception:
+            logger.exception("Failed to link the training parameter snapshot")
 
         if not self._bc:
             return RegistrationResult(
@@ -83,6 +120,19 @@ class TrainingService:
 
         receipt = res.get("receipt")
         gas = receipt.as_dict() if receipt is not None else None
+        try:
+            update_registration_telemetry(
+                result.model_hash,
+                model_id=res.get("model_id"),
+                tx_hash=res.get("tx_hash"),
+                receipt=gas,
+            )
+        except Exception:
+            logger.exception("Failed to persist registration benchmark telemetry")
+        try:
+            attach_registration(result.model_hash, model_id=res.get("model_id"))
+        except Exception:
+            logger.exception("Failed to link the training parameter snapshot")
         return RegistrationResult(
             model_id=res.get("model_id"),
             tx_hash=res.get("tx_hash"),

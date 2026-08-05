@@ -22,7 +22,12 @@ from sklearn.pipeline import Pipeline
 from sklearn.svm import LinearSVC
 
 from training.base import BaseTrainer, TrainingResult
-from training.data import compute_dataset_hash, load_hf_dataset, train_test_split
+from training.data import (
+    compute_dataset_hash,
+    load_hf_dataset,
+    require_columns,
+    train_test_split,
+)
 from training.registry import register
 
 logger = logging.getLogger(__name__)
@@ -86,7 +91,11 @@ class SklearnTextClassifier(BaseTrainer):
 
     @classmethod
     def default_params(cls) -> Dict[str, Any]:
-        return dict(_ESTIMATORS[cls._estimator_name]["defaults"])
+        return {
+            **_ESTIMATORS[cls._estimator_name]["defaults"],
+            "text_column": "text",
+            "label_column": "label",
+        }
 
     def _build_pipeline(self, **params) -> Pipeline:
         factory: Callable = self._spec["factory"]
@@ -104,10 +113,14 @@ class SklearnTextClassifier(BaseTrainer):
         **kwargs,
     ) -> TrainingResult:
         merged = {**self.default_params(), **kwargs}
+        text_col = merged["text_column"]
+        label_col = merged["label_column"]
 
         logger.info("Loading dataset %s (max %d samples)", dataset_name, max_samples)
         ds = load_hf_dataset(dataset_name, split="train", max_samples=max_samples)
-        texts, labels = ds["text"], ds["label"]
+        require_columns(ds, {"text_column": text_col, "label_column": label_col})
+        texts = [str(x) for x in ds[text_col]]
+        labels = ds[label_col]
         train_texts, test_texts, train_labels, test_labels = train_test_split(
             texts, labels
         )

@@ -13,7 +13,7 @@ from typing import Any, Dict, Optional
 
 from training.adapters.hf_common import maybe_push
 from training.base import BaseTrainer, TrainingResult
-from training.data import compute_dataset_hash, load_hf_dataset_dict
+from training.data import compute_dataset_hash, load_hf_dataset_dict, require_columns
 from training.registry import register
 
 logger = logging.getLogger(__name__)
@@ -80,6 +80,7 @@ class HuggingFaceSeq2SeqTrainer(BaseTrainer):
         train_ds, eval_ds = load_hf_dataset_dict(
             dataset_name, max_samples=max_samples, eval_samples=eval_samples,
         )
+        require_columns(train_ds, {"input_column": in_col, "target_column": tgt_col})
         dataset_hash = compute_dataset_hash([str(x) for x in train_ds[in_col]])
 
         tokenizer = AutoTokenizer.from_pretrained(base_model)

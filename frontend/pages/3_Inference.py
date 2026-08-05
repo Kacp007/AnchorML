@@ -1,9 +1,13 @@
 """Inference -- send a query to AI and store the hash on-chain."""
 
+from pathlib import Path
+
 import bootstrap  # noqa: F401  -- sets sys.path (backend + frontend)
 
 import streamlit as st
 
+from core.config import Config
+from core.hashing import sha256_path
 from inference import InferenceService
 from components.ui import (
     friendly_error,
@@ -14,9 +18,26 @@ from components.ui import (
     model_picker,
     node_status,
     page_header,
+    section,
     short_hash,
 )
 from components.wallet import begin_wallet_transaction, poll_wallet_transaction
+
+
+@st.cache_data(ttl=120, show_spinner=False)
+def _identify_local_model(artifact_name: str):
+    """Hash a locally trained artifact and find its registration, if any.
+
+    Doing this turns the model ID from an unverified claim into something the
+    chain can confirm: the file about to answer the question either hashes to a
+    registered model or it does not.
+    """
+    digest = sha256_path(Path(Config.MODELS_DIR) / artifact_name)
+    match = get_bc().find_model_by_hash(digest)
+    if match is None:
+        return digest, None, ""
+    return digest, match.model_id, f"{match.model_name} v{match.model_version}"
+
 
 page_header(
     "Inference",
@@ -92,18 +113,49 @@ elif backend == "openai":
         openai_model = _choice
 
 # ---- On-chain model ID ----
-st.caption(
-    "The on-chain model ID below is an **audit tag** stored alongside the "
-    "inference hashes. It records *which registered model you are attributing "
-    "this query to* -- it is not used to compute the answer and (for OpenAI/HF "
-    "Hub backends) is not checked against the model that actually ran. "
-    "Verification proves the question/answer were not tampered with, not which "
-    "model produced them."
+section(
+    "Attribution",
+    "An inference record stores three things: the hash of the question, the "
+    "hash of the answer, and the ID of the model they are attributed to. The "
+    "hashes are computed here, so they are always trustworthy. The model ID "
+    "is a claim about which registered model produced the answer -- how far "
+    "that claim can be checked depends on the backend.",
 )
+
+# When a locally trained artifact answers the question, its identity is not a
+# claim: its bytes can be hashed and looked up in the registry.
+suggested_model_id = None
+if backend == "local" and local_model_path:
+    try:
+        artifact_hash, matched_id, matched_label = _identify_local_model(local_model_path)
+        if matched_id is not None:
+            suggested_model_id = matched_id
+            st.success(
+                f"Attribution verified: `{local_model_path}` is byte-identical "
+                f"to registered model #{matched_id} ({matched_label}), which is "
+                f"pre-selected below."
+            )
+        else:
+            st.warning(
+                f"`{local_model_path}` does not match any registered model "
+                f"(SHA-256 `{artifact_hash[:16]}…`). It was either never "
+                f"registered or has changed since. Whatever ID you pick below "
+                f"will be an unverified claim."
+            )
+    except Exception as exc:
+        st.caption(f"Could not check this artifact against the registry: {exc}")
+elif backend in ("huggingface", "openai"):
+    st.info(
+        "This backend runs a model hosted elsewhere, so nothing about it can "
+        "be hashed and matched against the registry. Pick the model you are "
+        "attributing the answer to; verification will later prove the question "
+        "and answer are unaltered, but not which model wrote them."
+    )
 
 picked = model_picker(
     bc,
     "On-chain model ID",
+    preselect=suggested_model_id,
     help="Registered model whose ID will be stored with this inference record.",
 )
 if picked is None:

@@ -81,6 +81,39 @@ def gas_comparison_chart(results: List[Dict]) -> alt.Chart:
     )
 
 
+def training_operation_chart(telemetry: Dict) -> alt.Chart:
+    """Compare real training and registration operation durations."""
+    training = telemetry.get("training") or {}
+    registration = telemetry.get("registration") or {}
+    candidates = [
+        ("Training (total)", training.get("total_ms")),
+        ("Registration (total)", registration.get("total_ms")),
+        ("Transaction signing", registration.get("sign_ms")),
+        ("Transaction submit", registration.get("submit_ms")),
+        ("Block mining", registration.get("mined_ms")),
+    ]
+    rows = [
+        {"operation": operation, "ms": float(duration)}
+        for operation, duration in candidates
+        if isinstance(duration, (int, float)) and duration > 0
+    ]
+    df = pd.DataFrame(rows, columns=["operation", "ms"])
+    return (
+        alt.Chart(df, title="Actual operation times")
+        .mark_bar()
+        .encode(
+            x=alt.X("operation:N", title="", sort=None),
+            y=alt.Y("ms:Q", title="Time (ms)"),
+            color=alt.Color("operation:N", legend=None),
+            tooltip=[
+                alt.Tooltip("operation:N"),
+                alt.Tooltip("ms:Q", format=",.2f", title="ms"),
+            ],
+        )
+        .properties(height=300)
+    )
+
+
 def scalability_chart(results: List[Dict]) -> alt.Chart:
     """Total time and total gas as batch size grows."""
     df = pd.DataFrame(results)

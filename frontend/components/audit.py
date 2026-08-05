@@ -92,5 +92,7 @@ def queue_automatic_audit(
         "passed": bool(passed),
         "report": report,
     }
+    # Drop the previous banner so it cannot be mistaken for this action's audit.
+    st.session_state.pop(_LAST_KEY, None)
     begin_wallet_transaction(_TX_KEY, tx)
     return True

@@ -1,0 +1,114 @@
+"""Durable performance telemetry for real training runs.
+
+The provenance manifest is hashed before on-chain registration, so transaction
+metrics cannot be added to it afterwards.  This sidecar keeps mutable benchmark
+data separate from the integrity-protected provenance payload.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+from core.config import Config
+
+TELEMETRY_SCHEMA_VERSION = "1"
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _telemetry_path(model_hash: str) -> Path:
+    safe_hash = str(model_hash).strip().lower()
+    if safe_hash.startswith("0x"):
+        safe_hash = safe_hash[2:]
+    if not safe_hash or any(char not in "0123456789abcdef" for char in safe_hash):
+        raise ValueError("model_hash must be a hexadecimal value")
+    return Path(Config.BENCHMARK_RESULTS_DIR) / f"training_{safe_hash}.json"
+
+
+def write_training_telemetry(
+    *,
+    model_hash: str,
+    model_name: str,
+    model_version: str,
+    training_total_ms: float,
+    started_at: str,
+    completed_at: str,
+) -> Path:
+    """Create or replace telemetry captured for a completed training run."""
+    path = _telemetry_path(model_hash)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    existing = read_training_telemetry(model_hash) or {}
+    payload = {
+        "schema_version": TELEMETRY_SCHEMA_VERSION,
+        "model_hash": model_hash,
+        "model_name": model_name,
+        "model_version": model_version,
+        "training": {
+            "total_ms": round(float(training_total_ms), 3),
+            "started_at": started_at,
+            "completed_at": completed_at,
+        },
+        "registration": existing.get("registration"),
+        "updated_at": _utc_now(),
+    }
+    _write_json_atomic(path, payload)
+    return path
+
+
+def update_registration_telemetry(
+    model_hash: str,
+    *,
+    model_id: Optional[int],
+    tx_hash: Optional[str],
+    receipt: Optional[Dict[str, Any]],
+) -> Optional[Path]:
+    """Attach real registration receipt metrics to existing training telemetry."""
+    payload = read_training_telemetry(model_hash)
+    if payload is None:
+        return None
+
+    gas = dict(receipt or {})
+    payload["registration"] = {
+        "model_id": model_id,
+        "tx_hash": tx_hash or gas.get("tx_hash"),
+        "block_number": gas.get("block_number"),
+        "gas_used": gas.get("gas_used"),
+        "effective_gas_price": gas.get("effective_gas_price"),
+        "tx_cost_wei": gas.get("tx_cost_wei"),
+        "tx_cost_gwei": gas.get("tx_cost_gwei"),
+        "tx_cost_eth": gas.get("tx_cost_eth"),
+        "sign_ms": gas.get("sign_ms"),
+        "submit_ms": gas.get("submit_ms"),
+        "mined_ms": gas.get("mined_ms"),
+        "total_ms": gas.get("total_ms"),
+    }
+    payload["updated_at"] = _utc_now()
+    path = _telemetry_path(model_hash)
+    _write_json_atomic(path, payload)
+    return path
+
+
+def read_training_telemetry(model_hash: str) -> Optional[Dict[str, Any]]:
+    """Read telemetry by model hash, returning ``None`` when unavailable."""
+    try:
+        path = _telemetry_path(model_hash)
+        if path.exists():
+            value = json.loads(path.read_text(encoding="utf-8"))
+            return value if isinstance(value, dict) else None
+    except (OSError, ValueError, json.JSONDecodeError):
+        return None
+    return None
+
+
+def _write_json_atomic(path: Path, payload: Dict[str, Any]) -> None:
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(
+        json.dumps(payload, indent=2, sort_keys=True),
+        encoding="utf-8",
+    )
+    temporary.replace(path)

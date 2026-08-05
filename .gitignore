@@ -459,6 +459,7 @@ state.json
 /models/
 /backend/models/
 /manifests/
+/training-params/
 /checkpoints/
 /runs/
 /wandb/

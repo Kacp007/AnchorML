@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Any, Iterable, Mapping, Optional, Sequence
 
 import streamlit as st
 
@@ -21,6 +21,51 @@ def page_header(title: str, description: str = "") -> None:
     st.title(title)
     if description:
         st.caption(description)
+
+
+def persistent_tabs(key: str, labels: Sequence[str]) -> str:
+    """Tab-like selector whose choice survives a rerun.
+
+    ``st.tabs`` keeps its active tab only in the browser, so any ``st.rerun``
+    -- which every MetaMask confirmation triggers -- silently drops the user
+    back to the first tab. Backing the choice with a widget key keeps them
+    where they were.
+    """
+    labels = list(labels)
+    fallback_key = f"{key}__selected"
+    control = getattr(st, "segmented_control", None)
+    if control is None:  # Streamlit < 1.40
+        return st.radio(
+            "View", labels, key=key, horizontal=True, label_visibility="collapsed"
+        )
+
+    choice = control(
+        "View",
+        labels,
+        key=key,
+        default=st.session_state.get(fallback_key, labels[0]),
+        label_visibility="collapsed",
+    )
+    # A segmented control can be deselected; keep showing the last real choice.
+    if choice is None:
+        choice = st.session_state.get(fallback_key, labels[0])
+    st.session_state[fallback_key] = choice
+    return choice
+
+
+def copyable_fields(values: Mapping[str, Any]) -> None:
+    """Render a mapping as labelled values that copy cleanly.
+
+    ``st.json`` renders strings with their JSON quotes, so copying a hash out
+    of it drags the quotes along. ``st.code`` copies exactly what is shown.
+    """
+    for name, value in values.items():
+        st.caption(name)
+        if isinstance(value, (dict, list, tuple)):
+            st.json(value)
+        else:
+            text = str(value)
+            st.code(text if text else "—", language=None)
 
 
 # ----------------------------------------------------------------------
@@ -101,11 +146,19 @@ def enumerate_models(bc, include_benchmarks: bool = False):
     ]
 
 
-def model_picker(bc, label: str = "On-chain model ID", *, key=None, help=None):
+def model_picker(
+    bc,
+    label: str = "On-chain model ID",
+    *,
+    key=None,
+    help=None,
+    preselect: Optional[int] = None,
+):
     """Render a selectbox of registered (non-benchmark) models; return its id.
 
-    Returns ``None`` when there are no models to choose from (caller decides the
-    fallback, e.g. a manual number input).
+    *preselect* highlights a specific model id when the caller already knows
+    which one is correct. Returns ``None`` when there are no models to choose
+    from (caller decides the fallback, e.g. a manual number input).
     """
     options = {
         f"{mid}: {m.model_name} v{m.model_version}": mid
@@ -113,7 +166,14 @@ def model_picker(bc, label: str = "On-chain model ID", *, key=None, help=None):
     }
     if not options:
         return None
-    choice = st.selectbox(label, list(options.keys()), key=key, help=help)
+    labels = list(options)
+    index = 0
+    if preselect is not None:
+        for position, name in enumerate(labels):
+            if options[name] == preselect:
+                index = position
+                break
+    choice = st.selectbox(label, labels, index=index, key=key, help=help)
     return options[choice]
 
 
@@ -155,6 +215,14 @@ def _cached_hub_check(repo_id: str, repo_type: str) -> tuple[bool, str]:
     from training.hub import check_repo
 
     return check_repo(repo_id, repo_type)
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def dataset_columns(repo_id: str) -> tuple[list[str], str]:
+    """Cached column-name lookup for a Hub dataset. Returns ``(columns, note)``."""
+    from training.hub import list_dataset_columns
+
+    return list_dataset_columns(repo_id.strip())
 
 
 def hub_repo_feedback(repo_id: str, repo_type: str = "model") -> bool:
@@ -219,6 +287,51 @@ def hash_field(label: str, value: str) -> None:
     """Show a labelled, copyable hash/value (st.code has a built-in copy button)."""
     st.caption(label)
     st.code(value or "—", language=None)
+
+
+def _format_param_value(value: Any) -> str:
+    if value is None:
+        return "—"
+    if isinstance(value, float):
+        return f"{value:g}"
+    return str(value)
+
+
+def param_comparison(rows: Iterable, left_label: str, right_label: str) -> int:
+    """Render a parameter diff table and return how many entries differ."""
+    rows = list(rows)
+    if not rows:
+        st.caption("No training parameters are available to compare.")
+        return 0
+
+    status_text = {
+        "match": "same",
+        "changed": "DIFFERENT",
+        "only-left": f"only in {left_label.lower()}",
+        "only-right": f"only in {right_label.lower()}",
+    }
+    table = [
+        {
+            "Parameter": row.name,
+            left_label: _format_param_value(row.left),
+            right_label: _format_param_value(row.right),
+            "Comparison": status_text.get(row.status, row.status),
+        }
+        for row in rows
+    ]
+    differing = sum(1 for row in rows if not row.matches)
+    if differing:
+        st.warning(
+            f"{differing} of {len(rows)} parameters differ between "
+            f"{left_label.lower()} and {right_label.lower()}."
+        )
+    else:
+        st.success(
+            f"All {len(rows)} training parameters are identical in "
+            f"{left_label.lower()} and {right_label.lower()}."
+        )
+    st.dataframe(table, use_container_width=True, hide_index=True)
+    return differing
 
 
 def sidebar_status() -> None:

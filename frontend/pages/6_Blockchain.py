@@ -5,6 +5,7 @@ import bootstrap  # noqa: F401  -- sets sys.path (backend + frontend)
 import streamlit as st
 
 from components.ui import (
+    copyable_fields,
     format_timestamp,
     friendly_error,
     get_bc,
@@ -116,8 +117,7 @@ for block_num in range(latest, from_block - 1, -1):
                 tag = _KIND_ICON.get(rec["kind"], rec["kind"].upper())
                 st.markdown(f"**[{tag}]** {rec['label']}")
                 with st.expander("Details", expanded=False):
-                    st.text(f"tx: {rec['tx_hash']}")
-                    st.json(rec["args"])
+                    copyable_fields({"tx": rec["tx_hash"], **rec["args"]})
 
     if block_num > from_block:
         st.markdown(

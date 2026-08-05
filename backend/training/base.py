@@ -46,6 +46,9 @@ class TrainingResult:
     artifact_uri: str = ""
     metrics: Dict[str, float] = field(default_factory=dict)
     label_map: Optional[Dict[int, str]] = None
+    training_total_ms: float = 0.0
+    training_started_at: str = ""
+    training_completed_at: str = ""
 
 
 class BaseTrainer(ABC):
@@ -119,5 +122,10 @@ class BaseTrainer(ABC):
 
     @staticmethod
     def _build_label_map(labels) -> Dict[int, str]:
-        unique = sorted(set(int(l) for l in labels))
-        return {i: str(i) for i in unique}
+        try:
+            unique = sorted(set(int(label) for label in labels))
+            return {index: str(index) for index in unique}
+        except (TypeError, ValueError):
+            # Non-numeric label columns (allowed for sklearn) keep their text.
+            names = sorted({str(label) for label in labels})
+            return {index: name for index, name in enumerate(names)}

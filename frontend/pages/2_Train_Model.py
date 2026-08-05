@@ -1,13 +1,17 @@
 """Train Model -- task-driven training with provenance and on-chain registration."""
 
 import json
+import time
 import bootstrap  # noqa: F401  -- sets sys.path (backend + frontend)
 
 import streamlit as st
 
 from core.config import Config
 from training import TrainingService, get_trainer_class, list_trainers
+from training.benchmark import update_registration_telemetry
+from training.params_store import attach_registration
 from components.ui import (
+    dataset_columns,
     friendly_error,
     get_bc,
     has_gpu,
@@ -61,6 +65,25 @@ def _with_default(options, default):
         return sorted(options)
 
 
+def _render_column_param(pname, pdefault, key, columns):
+    """Pick a dataset column by name, from the dataset's real schema if known."""
+    label = pname.replace("_", " ")
+    if not columns:
+        return st.text_input(
+            label, value=str(pdefault), key=f"{key}_text",
+            help="The dataset's schema could not be read, so type the column "
+            "name yourself. Training stops immediately if it does not exist.",
+        )
+    options = list(columns)
+    default = str(pdefault)
+    if default not in options:
+        options = [*options, default]
+    return st.selectbox(
+        label, options, index=options.index(default), key=f"{key}_pick",
+        help="Column of the selected dataset this field is read from.",
+    )
+
+
 def _render_generic_param(pname, pdefault, key, float_format="%.6f"):
     """Fallback widget for a parameter without a bespoke renderer."""
     if isinstance(pdefault, bool):
@@ -72,7 +95,7 @@ def _render_generic_param(pname, pdefault, key, float_format="%.6f"):
     return st.text_input(pname, value=str(pdefault), key=key)
 
 
-def _render_hf_param(pname, pdefault, key_prefix):
+def _render_hf_param(pname, pdefault, key_prefix, columns=()):
     """Render one Hugging Face hyper-parameter as a bounded, explained widget."""
     key = f"{key_prefix}_{pname}"
     if pname == "epochs":
@@ -109,16 +132,15 @@ def _render_hf_param(pname, pdefault, key_prefix):
             "uses more memory and time.",
         )
     if pname.endswith("column"):
-        return st.text_input(
-            pname.replace("_", " "), value=str(pdefault), key=key,
-            help="Name of the dataset column to read this field from.",
-        )
+        return _render_column_param(pname, pdefault, key, columns)
     return _render_generic_param(pname, pdefault, key)
 
 
-def _render_sklearn_param(pname, pdefault, key_prefix):
+def _render_sklearn_param(pname, pdefault, key_prefix, columns=()):
     """Render one sklearn hyper-parameter as a bounded, explained widget."""
     key = f"{key_prefix}_{pname}"
+    if pname.endswith("column"):
+        return _render_column_param(pname, pdefault, key, columns)
     if pname == "max_features":
         return st.slider(
             "TF-IDF max features", 1000, 50000, int(_clamp(pdefault, 1000, 50000)),
@@ -219,11 +241,17 @@ with col1:
         help=(
             "Dataset id for `datasets.load_dataset(...)`, e.g. imdb, ag_news. "
             "Classification/seq2seq use the `train` and `test` splits; causal-LM "
-            "uses only `train`. Column names for seq2seq/causal-LM are "
-            "configurable in Advanced hyper-parameters."
+            "uses only `train`. Which of its columns are used is configurable "
+            "on the right."
         ),
     )
     hub_repo_feedback(dataset, "dataset")
+
+    available_columns, column_note = dataset_columns(dataset)
+    if available_columns:
+        st.caption(f"Columns in this dataset: `{'`, `'.join(available_columns)}`")
+    elif (dataset or "").strip():
+        st.caption(f":orange[!] {column_note}")
     max_samples = st.slider(
         "Max samples", min_value=100, max_value=50000, value=2000, step=100,
         help="How many rows to load per split. More samples improve accuracy but "
@@ -279,17 +307,27 @@ with col2:
             p for p in defaults
             if p not in ("base_model", "epochs", "batch_size", "learning_rate")
         ]
-        if advanced:
+        # Column choices decide whether training can run at all, so they are
+        # not buried with the tuning knobs.
+        column_params = [p for p in advanced if p.endswith("column")]
+        for pname in column_params:
+            extra_params[pname] = _render_hf_param(
+                pname, defaults[pname], f"hp_{backend}", available_columns
+            )
+        rest = [p for p in advanced if p not in column_params]
+        if rest:
             with st.expander("Advanced hyper-parameters"):
-                for pname in advanced:
+                for pname in rest:
                     extra_params[pname] = _render_hf_param(
-                        pname, defaults[pname], f"hp_{backend}"
+                        pname, defaults[pname], f"hp_{backend}", available_columns
                     )
     else:
         base_model = "tfidf"
         st.caption(f"Hyper-parameters for {backend.split('/', 1)[1]}")
         for pname, pdefault in defaults.items():
-            extra_params[pname] = _render_sklearn_param(pname, pdefault, f"hp_{backend}")
+            extra_params[pname] = _render_sklearn_param(
+                pname, pdefault, f"hp_{backend}", available_columns
+            )
 
     model_name = st.text_input(
         "Output name (local file prefix)", value="text_clf",
@@ -328,16 +366,54 @@ registration_tx = poll_wallet_transaction("register-model")
 if registration_tx.status == "pending":
     st.info("Confirm model registration in MetaMask.")
 elif registration_tx.status == "error":
+    st.session_state.pop("registration_benchmark_started", None)
     st.error(f"Registration transaction rejected: {registration_tx.error}")
 elif registration_tx.status == "success":
     try:
         bc = get_bc()
         receipt = bc.wait_for_transaction(registration_tx.tx_hash)
+        receipt_data = receipt.as_dict()
+        registration_started = st.session_state.pop(
+            "registration_benchmark_started",
+            None,
+        )
+        if registration_started is not None:
+            receipt_data["total_ms"] = round(
+                (time.perf_counter() - registration_started) * 1000,
+                3,
+            )
+            # Browser signing, submission and mining happen inside MetaMask.
+            # Only their combined wall-clock duration is observable here.
+            receipt_data["sign_ms"] = None
+            receipt_data["submit_ms"] = None
+            receipt_data["mined_ms"] = None
         outcome = st.session_state.get("last_training_outcome")
         if outcome and outcome.registration:
             outcome.registration.model_id = bc.model_id_from_last_receipt()
             outcome.registration.tx_hash = registration_tx.tx_hash
-            outcome.registration.gas = receipt.as_dict()
+            outcome.registration.gas = receipt_data
+            try:
+                update_registration_telemetry(
+                    outcome.training.model_hash,
+                    model_id=outcome.registration.model_id,
+                    tx_hash=registration_tx.tx_hash,
+                    receipt=outcome.registration.gas,
+                )
+            except Exception:
+                st.warning(
+                    "The model was registered, but its local performance "
+                    "telemetry could not be updated."
+                )
+            try:
+                attach_registration(
+                    outcome.training.model_hash,
+                    model_id=outcome.registration.model_id,
+                )
+            except Exception:
+                st.warning(
+                    "The model was registered, but its local training "
+                    "parameter snapshot could not be linked to the model ID."
+                )
         st.rerun()
     except Exception as exc:
         st.error(friendly_error(exc))
@@ -355,6 +431,12 @@ if st.button("Train", type="primary", use_container_width=True):
         errors.append("Base model cannot be empty for the Hugging Face backend.")
     if push_hub and is_hf and not (hub_repo_id or "").strip():
         errors.append("Hub repo id is required when pushing to the Hub.")
+    for pname, chosen in extra_params.items():
+        if pname.endswith("column") and available_columns and chosen not in available_columns:
+            errors.append(
+                f"{pname.replace('_', ' ').capitalize()}: '{chosen}' is not a "
+                f"column of {dataset}. Available: {', '.join(available_columns)}."
+            )
     if errors:
         for message in errors:
             st.error(message)
@@ -406,6 +488,7 @@ if st.button("Train", type="primary", use_container_width=True):
                 provenance_hash=reg.provenance_hash,
                 metadata_uri=reg.metadata_uri,
             )
+            st.session_state["registration_benchmark_started"] = time.perf_counter()
             begin_wallet_transaction("register-model", tx)
         except Exception as exc:
             st.error(friendly_error(exc))

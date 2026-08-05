@@ -45,6 +45,12 @@ class Config:
     # Paths
     MODELS_DIR: str = os.getenv("MODELS_DIR", str(_PROJECT_ROOT / "models"))
     MANIFESTS_DIR: str = os.getenv("MANIFESTS_DIR", str(_PROJECT_ROOT / "manifests"))
+    BENCHMARK_RESULTS_DIR: str = os.getenv(
+        "BENCHMARK_RESULTS_DIR", str(_PROJECT_ROOT / "benchmark-results")
+    )
+    TRAINING_PARAMS_DIR: str = os.getenv(
+        "TRAINING_PARAMS_DIR", str(_PROJECT_ROOT / "training-params")
+    )
     ARTIFACTS_DIR: Path = _PROJECT_ROOT / "artifacts"
 
     @classmethod

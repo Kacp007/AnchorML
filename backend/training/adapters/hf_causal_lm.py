@@ -13,7 +13,7 @@ from typing import Any, Dict, Optional
 
 from training.adapters.hf_common import maybe_push
 from training.base import BaseTrainer, TrainingResult
-from training.data import compute_dataset_hash, load_hf_dataset
+from training.data import compute_dataset_hash, load_hf_dataset, require_columns
 from training.registry import register
 
 logger = logging.getLogger(__name__)
@@ -77,6 +77,7 @@ class HuggingFaceCausalLMTrainer(BaseTrainer):
         )
 
         ds = load_hf_dataset(dataset_name, split="train", max_samples=max_samples)
+        require_columns(ds, {"text_column": text_col})
         dataset_hash = compute_dataset_hash([str(x) for x in ds[text_col]])
 
         tokenizer = AutoTokenizer.from_pretrained(base_model)
@@ -103,6 +104,7 @@ class HuggingFaceCausalLMTrainer(BaseTrainer):
             "batch_size": merged["batch_size"],
             "learning_rate": merged["learning_rate"],
             "block_size": block_size,
+            "text_column": text_col,
         }
         params_hash = self._params_hash(params)
 

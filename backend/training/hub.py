@@ -9,7 +9,7 @@ inline feedback.
 
 from __future__ import annotations
 
-from typing import Optional, Tuple
+from typing import List, Optional, Tuple
 
 from core.config import Config
 
@@ -64,3 +64,63 @@ def check_model(repo_id: str, token: Optional[str] = None) -> Tuple[bool, str]:
 
 def check_dataset(repo_id: str, token: Optional[str] = None) -> Tuple[bool, str]:
     return check_repo(repo_id, "dataset", token)
+
+
+def list_dataset_columns(
+    repo_id: str, token: Optional[str] = None
+) -> Tuple[List[str], str]:
+    """Return the column names of a Hub dataset without downloading its rows.
+
+    Column names are what the training adapters read (``input_column`` and
+    friends), so the UI can offer the real schema instead of asking the user to
+    guess. Returns ``(columns, message)``; an empty list means the schema could
+    not be resolved and the message explains why.
+    """
+    rid = (repo_id or "").strip()
+    if not rid:
+        return [], "Empty id."
+
+    columns, error = _columns_from_builder(rid, _token(token))
+    if columns:
+        return columns, f"{len(columns)} column(s) detected."
+
+    columns = _columns_from_card(rid, _token(token))
+    if columns:
+        return columns, f"{len(columns)} column(s) detected."
+
+    return [], (
+        f"Could not read the schema of '{rid}'{f' ({error})' if error else ''}. "
+        "Enter the column names manually."
+    )
+
+
+def _columns_from_builder(repo_id: str, token: Optional[str]) -> Tuple[List[str], str]:
+    """Read the schema from the dataset builder's metadata (default config)."""
+    try:
+        from datasets import load_dataset_builder
+
+        builder = load_dataset_builder(repo_id, token=token)
+        features = getattr(builder.info, "features", None)
+        return (list(features.keys()) if features else []), ""
+    except Exception as exc:
+        return [], type(exc).__name__
+
+
+def _columns_from_card(repo_id: str, token: Optional[str]) -> List[str]:
+    """Fall back to the ``dataset_info`` block of the repository card."""
+    try:
+        from huggingface_hub import HfApi
+
+        info = HfApi().dataset_info(repo_id, token=token)
+        card = getattr(info, "cardData", None) or {}
+        blocks = card.get("dataset_info")
+        if isinstance(blocks, dict):
+            blocks = [blocks]
+        for block in blocks or []:
+            features = (block or {}).get("features") or []
+            names = [f.get("name") for f in features if isinstance(f, dict) and f.get("name")]
+            if names:
+                return names
+    except Exception:
+        pass
+    return []

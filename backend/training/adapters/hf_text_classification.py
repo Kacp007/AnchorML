@@ -10,7 +10,7 @@ from sklearn.metrics import accuracy_score, f1_score
 
 from training.adapters.hf_common import maybe_push
 from training.base import BaseTrainer, TrainingResult
-from training.data import compute_dataset_hash, load_hf_dataset_dict
+from training.data import compute_dataset_hash, load_hf_dataset_dict, require_columns
 from training.registry import register
 
 logger = logging.getLogger(__name__)
@@ -38,6 +38,8 @@ class HuggingFaceTrainer(BaseTrainer):
             "epochs": 2,
             "batch_size": 8,
             "learning_rate": 2e-5,
+            "text_column": "text",
+            "label_column": "label",
         }
 
     def train(
@@ -63,6 +65,8 @@ class HuggingFaceTrainer(BaseTrainer):
         epochs = merged["epochs"]
         batch_size = merged["batch_size"]
         learning_rate = merged["learning_rate"]
+        text_col = merged["text_column"]
+        label_col = merged["label_column"]
 
         logger.info(
             "Fine-tuning %s on %s (%d samples, %d epochs)",
@@ -74,7 +78,13 @@ class HuggingFaceTrainer(BaseTrainer):
             dataset_name, max_samples=max_samples, eval_samples=eval_samples,
         )
 
-        dataset_hash = compute_dataset_hash(train_ds["text"])
+        require_columns(train_ds, {"text_column": text_col, "label_column": label_col})
+        # The Trainer looks for a column literally named "label".
+        if label_col != "label":
+            train_ds = train_ds.rename_column(label_col, "label")
+            eval_ds = eval_ds.rename_column(label_col, "label")
+
+        dataset_hash = compute_dataset_hash([str(x) for x in train_ds[text_col]])
 
         num_labels = len(set(train_ds["label"]))
         label_map = self._build_label_map(train_ds["label"])
@@ -82,7 +92,10 @@ class HuggingFaceTrainer(BaseTrainer):
         tokenizer = AutoTokenizer.from_pretrained(base_model)
 
         def tokenize(batch):
-            return tokenizer(batch["text"], padding="max_length", truncation=True, max_length=256)
+            return tokenizer(
+                [str(x) for x in batch[text_col]],
+                padding="max_length", truncation=True, max_length=256,
+            )
 
         train_ds = train_ds.map(tokenize, batched=True)
         eval_ds = eval_ds.map(tokenize, batched=True)
@@ -103,6 +116,8 @@ class HuggingFaceTrainer(BaseTrainer):
             "batch_size": batch_size,
             "learning_rate": learning_rate,
             "num_labels": num_labels,
+            "text_column": text_col,
+            "label_column": label_col,
         }
         params_hash = self._params_hash(params)
 
