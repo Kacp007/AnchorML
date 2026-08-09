@@ -1,48 +1,9 @@
 # AI Audit System
 
-Lokalny demonstrator audytu modeli AI połączony z blockchainem Ethereum.
+Prototyp systemu audytu modeli AI połączony z blockchainem Ethereum.
 System umożliwia trening i rejestrację modeli, wykonywanie inferencji,
 weryfikację integralności oraz zapisywanie wyników audytów na niezmiennym
 rejestrze EVM.
-
-## Założenia
-
-- blockchain przechowuje hashe, adres wykonawcy, timestamp i podstawowe metadane;
-- modele, datasety i pełne manifesty provenance pozostają poza blockchainem;
-- integralność jest sprawdzana przez ponowne obliczenie SHA-256;
-- MetaMask uwierzytelnia użytkownika podpisem EIP-4361 i podpisuje transakcje;
-- użytkownik ma dostęp tylko do odczytu, audytor może wykonywać operacje zapisu,
-  a administrator zarządza rolą audytora;
-- projekt wykorzystuje lokalny Anvil i publiczne konta testowe — nie jest
-  przeznaczony do wdrożenia produkcyjnego.
-
-## Architektura
-
-```mermaid
-flowchart LR
-    UI["Streamlit UI"] --> APP["Python backend"]
-    APP --> AI["Hugging Face / sklearn / OpenAI"]
-    APP --> HASH["SHA-256 + provenance"]
-    APP --> WEB3["Web3.py"]
-    UI --> MM["MetaMask"]
-    MM --> CONTRACTS["Solidity contracts"]
-    WEB3 --> CONTRACTS
-    CONTRACTS --> ANVIL["Anvil EVM"]
-```
-
-Najważniejsze komponenty:
-
-- `frontend/` — interfejs Streamlit, MetaMask i nawigacja zależna od roli;
-- `backend/training/` — trening sklearn i fine-tuning Hugging Face;
-- `backend/inference/` — inferencja lokalna, Hugging Face i OpenAI;
-- `backend/provenance/` — manifesty oraz deterministyczne hashowanie;
-- `backend/core/blockchain.py` — odczyty i budowanie transakcji Web3.py;
-- `contracts/AccessRegistry.sol` — role administratora i audytora;
-- `contracts/AIModelRegistry.sol` — rejestr modeli i provenance;
-- `contracts/InferenceStore.sol` — hashe wejścia i odpowiedzi;
-- `contracts/ModelAudit.sol` — automatyczne rekordy operacji audytowych;
-- `scripts/deploy.js` — wdrożenie kontraktów;
-- `docker-compose.yml` — trwały lokalny node Anvil.
 
 ## Wymagania
 
