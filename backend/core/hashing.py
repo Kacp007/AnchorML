@@ -2,8 +2,6 @@
 Canonical hashing -- the single source of truth for every hash the system
 produces. Centralising this guarantees that a value hashed during training,
 inference, or verification is reproducible byte-for-byte.
-
-See ``docs/HASHING_SPEC.md`` for the formal rules.
 """
 
 from __future__ import annotations
