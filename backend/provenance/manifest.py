@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Optional
 from urllib.parse import unquote, urlparse
 
 from core.config import Config
-from core.hashing import canonical_json, sha256_json
+from core.hashing import canonical_json, normalize_hash, sha256_json
 from provenance.schema import SCHEMA_VERSION, ModelProvenance, capture_environment
 
 if TYPE_CHECKING:  # avoid importing training at module load (keeps layers clean)
@@ -106,15 +106,16 @@ def read_manifest(metadata_uri: str) -> Optional[dict]:
         if path.exists():
             return json.loads(path.read_text(encoding="utf-8"))
     except Exception:
-        logger.warning("Failed to read manifest at %s", path)
+        # Callers probe URIs that may legitimately point at something else
+        # (an artifact registered before metadataURI meant "manifest"), so a
+        # failure here is a normal negative answer, not a fault.
+        logger.debug("No readable manifest at %s", path)
     return None
 
 
 def manifest_matches_hash(manifest: dict, expected_hash: str) -> bool:
     """True if ``sha256_json(manifest)`` equals the on-chain provenance hash."""
-    expected = (expected_hash or "").strip().lower()
-    if expected.startswith("0x"):
-        expected = expected[2:]
+    expected = normalize_hash(expected_hash)
     try:
         return bool(expected) and sha256_json(manifest) == expected
     except Exception:

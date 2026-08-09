@@ -106,10 +106,16 @@ def _verify_challenge(challenge: dict[str, Any], signature: str) -> str:
     return expected
 
 
-def _resolve_role(wallet: WalletIdentity) -> AppRole:
-    from core.blockchain import BlockchainService
+def _metamask_identity(address: str) -> WalletIdentity:
+    return WalletIdentity.external(
+        address=Web3.to_checksum_address(address), provider="metamask"
+    )
 
-    bc = BlockchainService(wallet=wallet)
+
+def _resolve_role(wallet: WalletIdentity) -> AppRole:
+    from components.ui import get_bc
+
+    bc = get_bc(wallet)
     if bc.has_default_admin_role(wallet.address):
         return AppRole.ADMIN
     if bc.has_auditor_role(wallet.address):
@@ -218,14 +224,7 @@ def _render_login(handler: WalletHandler) -> Optional[AuthContext]:
             else:
                 try:
                     verified = _verify_challenge(challenge, result)
-                    role = _resolve_role(
-                        WalletIdentity.external(
-                            wallet_id=verified.lower(),
-                            label="MetaMask",
-                            address=verified,
-                            provider="metamask",
-                        )
-                    )
+                    role = _resolve_role(_metamask_identity(verified))
                 except Exception as exc:
                     handler.forget("siwe-login")
                     _clear_auth()
@@ -245,12 +244,7 @@ def _render_login(handler: WalletHandler) -> Optional[AuthContext]:
                 st.rerun()
         return None
 
-    wallet = WalletIdentity.external(
-        wallet_id=address.lower(),
-        label="MetaMask",
-        address=address,
-        provider="metamask",
-    )
+    wallet = _metamask_identity(address)
     # Re-read the role on every rerun so grant/revoke takes effect immediately.
     role = _resolve_role(wallet)
     st.session_state[_AUTH_KEY]["role"] = role.value
@@ -270,7 +264,7 @@ def render_wallet_sidebar(context: AuthContext) -> None:
         st.caption(f"`{context.address}`")
         st.success(context.role.value.upper())
         st.caption(f"Network: AI Audit Anvil ({Config.CHAIN_ID})")
-        if st.button("Log out", use_container_width=True):
+        if st.button("Log out", width="stretch"):
             _clear_auth()
             context.handler.forget("siwe-login")
             context.handler.disconnect()
@@ -281,13 +275,7 @@ def get_auth_context() -> AuthContext:
     handler = st.session_state.get(_HANDLER_KEY)
     if not auth or handler is None:
         raise RuntimeError("Wallet is not authenticated")
-    address = Web3.to_checksum_address(auth["address"])
-    wallet = WalletIdentity.external(
-        wallet_id=address.lower(),
-        label="MetaMask",
-        address=address,
-        provider="metamask",
-    )
+    wallet = _metamask_identity(auth["address"])
     return AuthContext(wallet=wallet, role=AppRole(auth["role"]), handler=handler)
 
 
@@ -319,6 +307,15 @@ def normalize_wallet_transaction(tx: dict[str, Any]) -> dict[str, Any]:
 def begin_wallet_transaction(key: str, tx: dict[str, Any]) -> None:
     st.session_state[_TX_PREFIX + key] = normalize_wallet_transaction(tx)
     st.rerun()
+
+
+def wallet_transaction_pending(key: str) -> bool:
+    """True while *key*'s transaction is still waiting to be signed or mined.
+
+    Lets a page tell "you have not confirmed this yet" apart from "you rejected
+    it", so a result is never shown as anchored when no signature happened.
+    """
+    return (_TX_PREFIX + key) in st.session_state
 
 
 def poll_wallet_transaction(key: str) -> WalletTxResult:

@@ -85,7 +85,10 @@ class TrainingService:
         # Manifest filename keyed by model name+version until we know the id.
         ref = f"{result.model_name}_v{result.model_version}"
         manifest_path = write_manifest(prov, ref)
-        metadata_uri = result.artifact_uri or manifest_path.as_uri()
+        # metadataURI points at the manifest that provenanceHash commits to.
+        # Where the artifact itself lives is recorded inside that manifest, so
+        # one on-chain pointer reaches both.
+        metadata_uri = manifest_path.as_uri()
 
         try:
             attach_registration(

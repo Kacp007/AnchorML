@@ -87,7 +87,7 @@ if is_admin:
         if st.button(
             "Grant AUDITOR_ROLE",
             disabled=not target_valid or target_has_role,
-            use_container_width=True,
+            width="stretch",
         ):
             target = Web3.to_checksum_address(target_address)
             st.session_state["pending_role_change"] = {
@@ -101,7 +101,7 @@ if is_admin:
         if st.button(
             "Revoke AUDITOR_ROLE",
             disabled=not target_valid or not target_has_role,
-            use_container_width=True,
+            width="stretch",
         ):
             target = Web3.to_checksum_address(target_address)
             st.session_state["pending_role_change"] = {

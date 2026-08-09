@@ -2,6 +2,7 @@
 
 import json
 import time
+from datetime import datetime
 import bootstrap  # noqa: F401  -- sets sys.path (backend + frontend)
 
 import streamlit as st
@@ -20,7 +21,15 @@ from components.ui import (
     section,
     validate_label,
 )
-from components.wallet import begin_wallet_transaction, poll_wallet_transaction
+from components.wallet import (
+    begin_wallet_transaction,
+    poll_wallet_transaction,
+    wallet_transaction_pending,
+)
+
+# Everything about the finished run lives under one key so the result, the
+# transaction it still needs, and whether the user has seen it stay in sync.
+_RUN_KEY = "training_run"
 
 # Group registered trainers by framework family for the UI.
 _SKLEARN_KEYS = sorted(k for k in list_trainers() if k.startswith("sklearn/"))
@@ -178,6 +187,32 @@ def _render_sklearn_param(pname, pdefault, key_prefix, columns=()):
             "needs more trees.",
         )
     return _render_generic_param(pname, pdefault, key, float_format="%.4f")
+
+
+def _submit_registration(run) -> None:
+    """Hand the registerModel transaction to MetaMask for signing.
+
+    The payload commits to the model and provenance hashes, which only exist
+    once training has finished -- so signing is always the step after the run,
+    never a gate in front of it.
+    """
+    result = run["outcome"].training
+    reg = run["outcome"].registration
+    tx = get_bc().build_register_model_transaction(
+        model_name=result.model_name,
+        model_version=result.model_version,
+        model_hash=result.model_hash,
+        dataset_hash=result.dataset_hash,
+        training_params=json.dumps(result.training_params),
+        accuracy=int(result.accuracy * 10000),
+        model_type=result.model_type,
+        description=run["description"],
+        provenance_hash=reg.provenance_hash,
+        metadata_uri=reg.metadata_uri,
+    )
+    run.pop("registration_error", None)
+    st.session_state["registration_benchmark_started"] = time.perf_counter()
+    begin_wallet_transaction("register-model", tx)
 
 
 def _show_result_metrics(result):
@@ -362,12 +397,13 @@ if push_hub and is_hf:
     )
 
 # ---- Complete a browser-signed registration from a previous rerun ----
+# The outcome of this lives in the results section below, so that the state of
+# the run and the state of its transaction are always read together.
 registration_tx = poll_wallet_transaction("register-model")
-if registration_tx.status == "pending":
-    st.info("Confirm model registration in MetaMask.")
-elif registration_tx.status == "error":
+if registration_tx.status == "error":
     st.session_state.pop("registration_benchmark_started", None)
-    st.error(f"Registration transaction rejected: {registration_tx.error}")
+    if st.session_state.get(_RUN_KEY):
+        st.session_state[_RUN_KEY]["registration_error"] = registration_tx.error
 elif registration_tx.status == "success":
     try:
         bc = get_bc()
@@ -387,8 +423,10 @@ elif registration_tx.status == "success":
             receipt_data["sign_ms"] = None
             receipt_data["submit_ms"] = None
             receipt_data["mined_ms"] = None
-        outcome = st.session_state.get("last_training_outcome")
+        run = st.session_state.get(_RUN_KEY)
+        outcome = run["outcome"] if run else None
         if outcome and outcome.registration:
+            run.pop("registration_error", None)
             outcome.registration.model_id = bc.model_id_from_last_receipt()
             outcome.registration.tx_hash = registration_tx.tx_hash
             outcome.registration.gas = receipt_data
@@ -419,7 +457,13 @@ elif registration_tx.status == "success":
         st.error(friendly_error(exc))
 
 # ---- Train ----
-if st.button("Train", type="primary", use_container_width=True):
+st.caption(
+    "Training runs here in two steps: the model is trained and hashed locally, "
+    "then -- if registration is on -- MetaMask asks you to sign the transaction "
+    "that anchors those hashes on-chain. Leaving the page mid-run is safe; the "
+    "result is kept and shown when you come back."
+)
+if st.button("Train", type="primary", width="stretch"):
     errors = []
     if not (dataset or "").strip():
         errors.append("Dataset cannot be empty.")
@@ -450,6 +494,11 @@ if st.button("Train", type="primary", use_container_width=True):
             "hub_token": (hub_token or "").strip() or None,
         })
 
+    # Drop the previous run now: a stale result must never sit next to a
+    # progress bar as if it belonged to the run that is starting.
+    st.session_state.pop(_RUN_KEY, None)
+    description = f"Trained on {dataset} ({max_samples} samples)"
+
     svc = TrainingService(blockchain_service=None, models_dir=Config.MODELS_DIR)
     with st.status("Training in progress…", expanded=True) as status:
         status.write("Loading dataset and training (this may take a while)…")
@@ -457,7 +506,7 @@ if st.button("Train", type="primary", use_container_width=True):
             outcome = svc.train_and_register(
                 backend=backend,
                 register=register,
-                description=f"Trained on {dataset} ({max_samples} samples)",
+                description=description,
                 dataset_name=dataset.strip(),
                 max_samples=int(max_samples),
                 model_name=model_name.strip(),
@@ -468,35 +517,38 @@ if st.button("Train", type="primary", use_container_width=True):
             status.update(label="Training failed", state="error")
             st.error(friendly_error(exc))
             st.stop()
+        # Save before touching any widget: if the user has navigated away,
+        # Streamlit aborts the script at the next UI call, and an unsaved
+        # outcome would be lost after the training had already been paid for.
+        st.session_state[_RUN_KEY] = {
+            "outcome": outcome,
+            "description": description,
+            "finished_at": datetime.now().strftime("%H:%M:%S"),
+            "shown": False,
+        }
         status.update(label="Training complete", state="complete", expanded=False)
+        # Only reached while the page is still rendering; if the user has
+        # navigated away the line above ends the script and the run stays
+        # unseen, which the results section calls out on their return.
+        st.session_state[_RUN_KEY]["shown"] = True
 
-    st.session_state["last_training_outcome"] = outcome
     if register and outcome.registration:
-        result = outcome.training
-        reg = outcome.registration
         try:
-            bc = get_bc()
-            tx = bc.build_register_model_transaction(
-                model_name=result.model_name,
-                model_version=result.model_version,
-                model_hash=result.model_hash,
-                dataset_hash=result.dataset_hash,
-                training_params=json.dumps(result.training_params),
-                accuracy=int(result.accuracy * 10000),
-                model_type=result.model_type,
-                description=f"Trained on {dataset} ({max_samples} samples)",
-                provenance_hash=reg.provenance_hash,
-                metadata_uri=reg.metadata_uri,
-            )
-            st.session_state["registration_benchmark_started"] = time.perf_counter()
-            begin_wallet_transaction("register-model", tx)
+            _submit_registration(st.session_state[_RUN_KEY])
         except Exception as exc:
             st.error(friendly_error(exc))
 
-outcome = st.session_state.get("last_training_outcome")
-if outcome:
+run = st.session_state.get(_RUN_KEY)
+if run:
+    outcome = run["outcome"]
     result = outcome.training
-    st.success("Training complete.")
+    if not run["shown"]:
+        st.info("This run finished while you were on another page.")
+        run["shown"] = True
+    st.success(
+        f"Training complete: **{result.model_name} v{result.model_version}** "
+        f"({result.framework}), finished at {run['finished_at']}."
+    )
     _show_result_metrics(result)
     if result.metrics:
         with st.expander("All metrics"):
@@ -514,13 +566,39 @@ if outcome:
         )
         st.json(result.training_params)
     reg = outcome.registration
-    if reg:
+    if reg is None:
+        st.info(
+            "Not registered on-chain -- registration was switched off for this "
+            "run, so no provenance manifest was written either. Only the model "
+            "artifact exists."
+        )
+    else:
         if reg.model_id is not None:
             gas = reg.gas.get("gas_used") if reg.gas else "n/a"
             st.success(
                 f"Registered on-chain. Model ID: {reg.model_id} | "
                 f"TX: `{reg.tx_hash}` | gas: {gas}"
             )
+        elif wallet_transaction_pending("register-model"):
+            st.info("Waiting for you to confirm the registration in MetaMask.")
+        else:
+            rejected = run.get("registration_error")
+            st.warning(
+                "Not anchored on-chain: "
+                + (
+                    f"MetaMask rejected the registration ({rejected})."
+                    if rejected
+                    else "the registration transaction has not been signed."
+                )
+                + " The model is trained and its manifest is written, but "
+                "nothing verifiable exists on the chain until you sign.",
+                icon="⚠️",
+            )
+            if st.button("Sign the registration now", type="primary"):
+                try:
+                    _submit_registration(run)
+                except Exception as exc:
+                    st.error(friendly_error(exc))
         st.code(
             f"Provenance hash: {reg.provenance_hash}\n"
             f"Metadata URI:    {reg.metadata_uri}\n"

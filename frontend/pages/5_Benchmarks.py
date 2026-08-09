@@ -30,6 +30,11 @@ from components.ui import (
 )
 
 
+# Benchmark output is kept in session state: the runs send real transactions,
+# so leaving the page must not throw the numbers away.
+_BENCHMARK_KEY = "general_benchmark_results"
+
+
 def _format_duration(value) -> str:
     if not isinstance(value, (int, float)):
         return "n/a"
@@ -41,9 +46,114 @@ def _format_duration(value) -> str:
     return f"{seconds / 60:,.2f} min"
 
 
+@st.cache_data(ttl=600, show_spinner=False)
+def _host_environment() -> dict:
+    """Probing torch/psutil is slow, and the host does not change mid-session."""
+    return capture_hardware()
+
+
+def _run_general_benchmark(iterations: int, run_inference: bool) -> dict:
+    """Execute every benchmark and return plain dicts ready for the charts."""
+    bc = get_operator_bc()
+    if not node_status(bc):
+        return {}
+
+    inf = InferenceService(blockchain_service=bc) if run_inference else None
+    bench = Benchmark(blockchain_service=bc, inference_service=inf, iterations=iterations)
+    progress = st.progress(0.0)
+    steps = 6 if run_inference else 4
+    done = 0
+
+    def tick() -> None:
+        nonlocal done
+        done += 1
+        progress.progress(min(done / steps, 1.0))
+
+    with st.status("Running benchmarks…", expanded=True) as status:
+        status.write("Hashing throughput…")
+        results = {"hashing": [r.as_dict() for r in bench.bench_hashing()]}
+        tick()
+
+        status.write("Blockchain register + write latency / gas…")
+        results["register"] = bench.bench_blockchain_register().as_dict()
+        results["store"] = bench.bench_blockchain_store().as_dict()
+        tick()
+
+        status.write("Blockchain read latency…")
+        results["read"] = bench.bench_blockchain_read().as_dict()
+        tick()
+
+        status.write("Scalability…")
+        results["scalability"] = [r.as_dict() for r in bench.bench_scalability()]
+        tick()
+
+        if run_inference:
+            status.write("AI inference latency…")
+            results["inference"] = bench.bench_inference().as_dict()
+            tick()
+            status.write("End-to-end pipeline…")
+            results["end_to_end"] = bench.bench_e2e().as_dict()
+            tick()
+
+        # Store before the final UI calls: leaving the page aborts the script,
+        # and these numbers cost real transactions to produce.
+        st.session_state[_BENCHMARK_KEY] = results
+        progress.progress(1.0)
+        status.update(label="Benchmarks complete", state="complete", expanded=False)
+    return results
+
+
+def _render_general_results(results: dict) -> None:
+    section("Hashing throughput", "SHA-256 time for increasing data sizes.")
+    st.altair_chart(
+        charts.hashing_throughput_chart(results["hashing"]), width="stretch"
+    )
+
+    section("Blockchain gas cost", "Gas consumed by each on-chain write.")
+    reg_d, store_d = results["register"], results["store"]
+    g1, g2, g3, g4 = st.columns(4)
+    g1.metric("register gas", f"{reg_d.get('avg_gas', 0):,.0f}")
+    g2.metric("register cost", f"{reg_d.get('avg_cost_gwei', 0):.4f} gwei")
+    g3.metric("store gas", f"{store_d.get('avg_gas', 0):,.0f}")
+    g4.metric("store cost", f"{store_d.get('avg_cost_gwei', 0):.4f} gwei")
+    st.altair_chart(charts.gas_comparison_chart([reg_d, store_d]), width="stretch")
+
+    section("Blockchain latency", "Write transactions are mined; reads are free.")
+    c1, c2 = st.columns(2)
+    with c1:
+        st.altair_chart(
+            charts.latency_percentiles_chart(store_d, "Write (storeRecord)"),
+            width="stretch",
+        )
+    with c2:
+        st.altair_chart(
+            charts.latency_percentiles_chart(results["read"], "Read (getRecord)"),
+            width="stretch",
+        )
+
+    section("Scalability", "Total time and gas as batch size grows.")
+    st.altair_chart(
+        charts.scalability_chart(results["scalability"]), width="stretch"
+    )
+
+    if "inference" in results and "end_to_end" in results:
+        section("Inference and end-to-end", "Model latency and the full pipeline.")
+        c1, c2 = st.columns(2)
+        with c1:
+            st.altair_chart(
+                charts.latency_percentiles_chart(results["inference"], "Inference"),
+                width="stretch",
+            )
+        with c2:
+            st.altair_chart(
+                charts.latency_percentiles_chart(results["end_to_end"], "End-to-end"),
+                width="stretch",
+            )
+
+
 def _render_general_benchmark() -> None:
     with st.expander("Host environment", expanded=False):
-        hw = capture_hardware()
+        hw = _host_environment()
         c1, c2, c3, c4 = st.columns(4)
         c1.metric("CPU cores", hw.get("cpu_cores", "?"))
         c2.metric("RAM (GB)", hw.get("ram_gb", "?"))
@@ -76,131 +186,16 @@ def _render_general_benchmark() -> None:
         "per iteration."
     )
 
-    if not st.button("Run benchmarks", type="primary"):
-        return
+    if st.button("Run benchmarks", type="primary"):
+        st.session_state.pop(_BENCHMARK_KEY, None)
+        try:
+            _run_general_benchmark(iterations, run_inference)
+        except Exception as exc:
+            st.error(friendly_error(exc))
 
-    try:
-        bc = get_operator_bc()
-        inf = InferenceService(blockchain_service=bc) if run_inference else None
-    except Exception as exc:
-        st.error(friendly_error(exc))
-        return
-
-    if not node_status(bc):
-        return
-
-    bench = Benchmark(
-        blockchain_service=bc,
-        inference_service=inf,
-        iterations=iterations,
-    )
-    progress = st.progress(0.0)
-    steps = 6 if run_inference else 4
-    done = 0
-
-    def tick() -> None:
-        nonlocal done
-        done += 1
-        progress.progress(min(done / steps, 1.0))
-
-    with st.status("Running benchmarks…", expanded=True) as status:
-        status.write("Hashing throughput…")
-        hash_results = bench.bench_hashing()
-        tick()
-
-        status.write("Blockchain register + write latency / gas…")
-        register_result = bench.bench_blockchain_register()
-        store_result = bench.bench_blockchain_store()
-        tick()
-
-        status.write("Blockchain read latency…")
-        read_result = bench.bench_blockchain_read()
-        tick()
-
-        status.write("Scalability…")
-        scale_results = bench.bench_scalability()
-        tick()
-
-        inf_result = e2e_result = None
-        if run_inference:
-            status.write("AI inference latency…")
-            inf_result = bench.bench_inference()
-            tick()
-            status.write("End-to-end pipeline…")
-            e2e_result = bench.bench_e2e()
-            tick()
-
-        progress.progress(1.0)
-        status.update(
-            label="Benchmarks complete",
-            state="complete",
-            expanded=False,
-        )
-
-    section("Hashing throughput", "SHA-256 time for increasing data sizes.")
-    st.altair_chart(
-        charts.hashing_throughput_chart([r.as_dict() for r in hash_results]),
-        use_container_width=True,
-    )
-
-    section("Blockchain gas cost", "Gas consumed by each on-chain write.")
-    reg_d, store_d = register_result.as_dict(), store_result.as_dict()
-    g1, g2, g3, g4 = st.columns(4)
-    g1.metric("register gas", f"{reg_d.get('avg_gas', 0):,.0f}")
-    g2.metric("register cost", f"{reg_d.get('avg_cost_gwei', 0):.4f} gwei")
-    g3.metric("store gas", f"{store_d.get('avg_gas', 0):,.0f}")
-    g4.metric("store cost", f"{store_d.get('avg_cost_gwei', 0):.4f} gwei")
-    st.altair_chart(
-        charts.gas_comparison_chart([reg_d, store_d]),
-        use_container_width=True,
-    )
-
-    section("Blockchain latency", "Write transactions are mined; reads are free.")
-    c1, c2 = st.columns(2)
-    with c1:
-        st.altair_chart(
-            charts.latency_percentiles_chart(store_d, "Write (storeRecord)"),
-            use_container_width=True,
-        )
-    with c2:
-        st.altair_chart(
-            charts.latency_percentiles_chart(
-                read_result.as_dict(),
-                "Read (getRecord)",
-            ),
-            use_container_width=True,
-        )
-
-    section("Scalability", "Total time and gas as batch size grows.")
-    st.altair_chart(
-        charts.scalability_chart([r.as_dict() for r in scale_results]),
-        use_container_width=True,
-    )
-
-    if inf_result and e2e_result:
-        section(
-            "Inference and end-to-end",
-            "Model latency and the full pipeline.",
-        )
-        c1, c2 = st.columns(2)
-        with c1:
-            st.altair_chart(
-                charts.latency_percentiles_chart(
-                    inf_result.as_dict(),
-                    "Inference",
-                ),
-                use_container_width=True,
-            )
-        with c2:
-            st.altair_chart(
-                charts.latency_percentiles_chart(
-                    e2e_result.as_dict(),
-                    "End-to-end",
-                ),
-                use_container_width=True,
-            )
-
-    st.success("All benchmarks complete.")
+    results = st.session_state.get(_BENCHMARK_KEY)
+    if results:
+        _render_general_results(results)
 
 
 def _render_training_performance(telemetry: dict | None) -> None:
@@ -231,7 +226,7 @@ def _render_training_performance(telemetry: dict | None) -> None:
 
     st.altair_chart(
         charts.training_operation_chart(telemetry),
-        use_container_width=True,
+        width="stretch",
     )
 
     if registration:
@@ -242,7 +237,7 @@ def _render_training_performance(telemetry: dict | None) -> None:
         if gas_used:
             st.altair_chart(
                 charts.gas_comparison_chart([gas_chart_value]),
-                use_container_width=True,
+                width="stretch",
             )
         with st.expander("Registration transaction details"):
             st.json(registration)
@@ -375,23 +370,29 @@ def _render_training_inspection() -> None:
         audit_ids = []
     if audit_ids:
         st.markdown("**Audits for this model**")
-        rows = []
+        rows, reports = [], {}
         for audit_id in audit_ids:
             try:
                 audit = bc.get_audit(int(audit_id))
-                rows.append(
-                    {
-                        "Audit ID": audit.audit_id,
-                        "Type": audit.audit_type,
-                        "Result": audit.result,
-                        "Score": audit.score,
-                        "Passed": audit.is_passed,
-                    }
-                )
             except Exception:
                 continue
+            rows.append(
+                {
+                    "Audit ID": audit.audit_id,
+                    "Type": audit.audit_type,
+                    "Score": audit.score,
+                    "Passed": audit.is_passed,
+                    "Auditor": short_hash(audit.auditor, 10, 6),
+                    "Recorded": format_timestamp(audit.timestamp),
+                }
+            )
+            reports[f"Audit #{audit.audit_id}"] = audit.result
         if rows:
-            st.dataframe(rows, use_container_width=True)
+            st.dataframe(rows, hide_index=True)
+            # The stored result is a full JSON report; it is unreadable inside a
+            # table cell, so it gets its own place.
+            with st.expander("Audit reports (as written on-chain)"):
+                st.json(reports)
 
     if inspect_clicked:
         queue_automatic_audit(

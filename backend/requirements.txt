@@ -29,8 +29,8 @@ numpy>=1.24.0
 # System / hardware metrics (benchmarks)
 psutil>=5.9.0
 
-# Frontend
-streamlit>=1.36.0
+# Frontend (1.49 introduced the `width=` layout API and st.segmented_control)
+streamlit>=1.49.0
 streamlit-browser-web3>=0.3.0
 
 # CLI

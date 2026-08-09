@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from core.config import Config
+from core.hashing import normalize_hash
 
 TELEMETRY_SCHEMA_VERSION = "1"
 
@@ -22,9 +23,7 @@ def _utc_now() -> str:
 
 
 def _telemetry_path(model_hash: str) -> Path:
-    safe_hash = str(model_hash).strip().lower()
-    if safe_hash.startswith("0x"):
-        safe_hash = safe_hash[2:]
+    safe_hash = normalize_hash(model_hash)
     if not safe_hash or any(char not in "0123456789abcdef" for char in safe_hash):
         raise ValueError("model_hash must be a hexadecimal value")
     return Path(Config.BENCHMARK_RESULTS_DIR) / f"training_{safe_hash}.json"

@@ -21,22 +21,53 @@ from components.ui import (
     section,
     short_hash,
 )
-from components.wallet import begin_wallet_transaction, poll_wallet_transaction
+from components.wallet import (
+    begin_wallet_transaction,
+    poll_wallet_transaction,
+    wallet_transaction_pending,
+)
 
 
 @st.cache_data(ttl=120, show_spinner=False)
-def _identify_local_model(artifact_name: str):
+def _identify_local_model(artifact_name: str, fingerprint: tuple):  # noqa: ARG001
     """Hash a locally trained artifact and find its registration, if any.
 
     Doing this turns the model ID from an unverified claim into something the
     chain can confirm: the file about to answer the question either hashes to a
-    registered model or it does not.
+    registered model or it does not. *fingerprint* only participates in the
+    cache key, so retraining under the same name invalidates the lookup.
     """
     digest = sha256_path(Path(Config.MODELS_DIR) / artifact_name)
     match = get_bc().find_model_by_hash(digest)
     if match is None:
         return digest, None, ""
     return digest, match.model_id, f"{match.model_name} v{match.model_version}"
+
+
+def _submit_inference_record(result, model_id: int) -> None:
+    """Ask MetaMask to sign the record for an answer that already exists.
+
+    The transaction commits to the question and answer hashes, so it can only
+    be built after the model has replied -- confirming it anchors the record,
+    it does not authorise the query.
+    """
+    tx = get_bc().build_store_inference_transaction(
+        int(model_id), result.input_hash, result.output_hash
+    )
+    st.session_state.pop("inference_record_error", None)
+    begin_wallet_transaction("store-inference", tx)
+
+
+def _artifact_fingerprint(artifact_name: str) -> tuple:
+    """Cheap change detector for a model file or directory."""
+    path = Path(Config.MODELS_DIR) / artifact_name
+    if path.is_dir():
+        stats = sorted(
+            (p.stat().st_mtime_ns, p.stat().st_size) for p in path.rglob("*") if p.is_file()
+        )
+        return tuple(stats)
+    stat = path.stat()
+    return (stat.st_mtime_ns, stat.st_size)
 
 
 page_header(
@@ -127,7 +158,9 @@ section(
 suggested_model_id = None
 if backend == "local" and local_model_path:
     try:
-        artifact_hash, matched_id, matched_label = _identify_local_model(local_model_path)
+        artifact_hash, matched_id, matched_label = _identify_local_model(
+            local_model_path, _artifact_fingerprint(local_model_path)
+        )
         if matched_id is not None:
             suggested_model_id = matched_id
             st.success(
@@ -171,39 +204,45 @@ else:
 
 query = st.text_area("Your question", placeholder="Is this a positive review?")
 
+# The outcome of this is reported with the answer below, so the reply and the
+# state of its on-chain record are always read together.
 inference_tx = poll_wallet_transaction("store-inference")
-if inference_tx.status == "pending":
-    st.info("Confirm storing the inference hashes in MetaMask.")
-elif inference_tx.status == "error":
-    st.error(f"Inference transaction rejected: {inference_tx.error}")
+if inference_tx.status == "error":
+    st.session_state["inference_record_error"] = inference_tx.error
 elif inference_tx.status == "success":
     try:
-        receipt = bc.wait_for_transaction(inference_tx.tx_hash)
+        bc.wait_for_transaction(inference_tx.tx_hash)
         result = st.session_state.get("last_inference_result")
         if result:
+            st.session_state.pop("inference_record_error", None)
             result.tx_hash = inference_tx.tx_hash
             result.record_id = bc.record_id_from_last_receipt()
+            # The Verify page pre-fills its form from the most recent record.
             st.session_state["last_inference"] = {
                 "record_id": result.record_id,
                 "question": result.question,
                 "answer": result.answer,
             }
-            st.session_state["last_inference_gas"] = receipt.gas_used
         st.rerun()
     except Exception as exc:
         st.error(friendly_error(exc))
 
+st.caption(
+    "The model answers first, then MetaMask asks you to sign the record of "
+    "that answer -- the transaction contains the question and answer hashes, "
+    "so it cannot be built before the model has replied."
+)
 if st.button("Send", type="primary") and query.strip():
     if backend == "local" and not local_model_path:
         st.error("Select a trained model first.")
         st.stop()
 
     svc = InferenceService(blockchain_service=None)
+    st.session_state.pop("last_inference_result", None)
+    st.session_state.pop("inference_record_error", None)
 
-    progress = st.progress(0)
     with st.status("Running inference…", expanded=True) as status:
         status.write("Loading model (first run may download weights)…")
-        progress.progress(10)
         try:
             result = svc.run(
                 query.strip(),
@@ -218,16 +257,13 @@ if st.button("Send", type="primary") and query.strip():
             status.update(label="Inference failed", state="error")
             st.error(friendly_error(e))
             st.stop()
-        progress.progress(85)
-        status.write("Hashes computed. Preparing MetaMask transaction…")
-        progress.progress(100)
+        # Save before touching any widget: navigating away aborts the script at
+        # the next UI call, and the answer would otherwise be lost.
+        st.session_state["last_inference_result"] = result
         status.update(label="Inference complete", state="complete", expanded=False)
-    st.session_state["last_inference_result"] = result
+
     try:
-        tx = bc.build_store_inference_transaction(
-            int(model_id), result.input_hash, result.output_hash
-        )
-        begin_wallet_transaction("store-inference", tx)
+        _submit_inference_record(result, model_id)
     except Exception as exc:
         st.error(friendly_error(exc))
 
@@ -249,8 +285,26 @@ if result:
             f"Saved as **Record ID {result.record_id}**. Open the **Verify** "
             "page to confirm integrity."
         )
+    elif wallet_transaction_pending("store-inference"):
+        st.info("Waiting for you to confirm the record in MetaMask.")
     else:
-        st.warning("The AI result is ready, but its on-chain transaction is not complete.")
+        rejected = st.session_state.get("inference_record_error")
+        st.warning(
+            "Not anchored on-chain: "
+            + (
+                f"MetaMask rejected the record ({rejected})."
+                if rejected
+                else "the record transaction has not been signed."
+            )
+            + " The answer above exists only in this browser session and "
+            "cannot be verified later.",
+            icon="⚠️",
+        )
+        if st.button("Sign the record now", type="primary"):
+            try:
+                _submit_inference_record(result, model_id)
+            except Exception as exc:
+                st.error(friendly_error(exc))
 
 # ---- History ----
 st.divider()
@@ -271,6 +325,6 @@ try:
                 "Output hash": short_hash(r.output_hash, 20, 4),
                 "Time": format_timestamp(r.timestamp),
             })
-        st.dataframe(rows, use_container_width=True)
+        st.dataframe(rows)
 except Exception as e:
     st.caption(friendly_error(e))

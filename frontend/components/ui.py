@@ -9,10 +9,11 @@ duplicated snippets that previously lived in individual pages.
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
 from typing import Any, Iterable, Mapping, Optional, Sequence
 
 import streamlit as st
+
+from core.formatting import format_accuracy, format_timestamp  # noqa: F401 -- re-exported for pages
 
 _LABEL_RE = re.compile(r"^[a-zA-Z0-9._-]+$")
 
@@ -32,24 +33,18 @@ def persistent_tabs(key: str, labels: Sequence[str]) -> str:
     where they were.
     """
     labels = list(labels)
-    fallback_key = f"{key}__selected"
-    control = getattr(st, "segmented_control", None)
-    if control is None:  # Streamlit < 1.40
-        return st.radio(
-            "View", labels, key=key, horizontal=True, label_visibility="collapsed"
-        )
-
-    choice = control(
+    last_key = f"{key}__selected"
+    choice = st.segmented_control(
         "View",
         labels,
         key=key,
-        default=st.session_state.get(fallback_key, labels[0]),
+        default=st.session_state.get(last_key, labels[0]),
         label_visibility="collapsed",
     )
     # A segmented control can be deselected; keep showing the last real choice.
     if choice is None:
-        choice = st.session_state.get(fallback_key, labels[0])
-    st.session_state[fallback_key] = choice
+        choice = st.session_state.get(last_key, labels[0])
+    st.session_state[last_key] = choice
     return choice
 
 
@@ -103,13 +98,6 @@ def get_operator_bc():
     from core.blockchain import BlockchainService
 
     return BlockchainService()
-
-
-def format_timestamp(ts: Optional[int], fmt: str = "%Y-%m-%d %H:%M") -> str:
-    """Format a Unix timestamp as UTC. Returns ``-`` for a falsy timestamp."""
-    if not ts:
-        return "-"
-    return datetime.fromtimestamp(int(ts), tz=timezone.utc).strftime(fmt)
 
 
 @st.cache_data(ttl=30, show_spinner=False)
@@ -175,19 +163,6 @@ def model_picker(
                 break
     choice = st.selectbox(label, labels, index=index, key=key, help=help)
     return options[choice]
-
-
-def format_accuracy(basis_points: int) -> str:
-    """Render an on-chain accuracy (stored as ``accuracy * 10000``).
-
-    Generative models (seq2seq / causal-LM) register accuracy 0; show ``n/a``
-    rather than a misleading ``0.00%``.
-    """
-    try:
-        bp = int(basis_points)
-    except (TypeError, ValueError):
-        return "n/a"
-    return "n/a" if bp <= 0 else f"{bp / 100:.2f}%"
 
 
 def section(title: str, help_text: str = "") -> None:
@@ -330,7 +305,7 @@ def param_comparison(rows: Iterable, left_label: str, right_label: str) -> int:
             f"All {len(rows)} training parameters are identical in "
             f"{left_label.lower()} and {right_label.lower()}."
         )
-    st.dataframe(table, use_container_width=True, hide_index=True)
+    st.dataframe(table, hide_index=True)
     return differing
 
 
@@ -369,7 +344,7 @@ def sidebar_status() -> None:
             st.caption("Contracts not deployed yet.")
 
 
-def node_status(bc, *, stop_on_error: bool = False) -> bool:
+def node_status(bc) -> bool:
     """Gate a page on node connectivity. Returns whether it is connected.
 
     Only renders on failure -- the live "Connected" state is shown once in the
@@ -384,6 +359,4 @@ def node_status(bc, *, stop_on_error: bool = False) -> bool:
             "Cannot connect to the blockchain node. Is it running? "
             "Start it with `docker compose up -d anvil`."
         )
-        if stop_on_error:
-            st.stop()
     return connected

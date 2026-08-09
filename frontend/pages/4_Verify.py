@@ -7,12 +7,12 @@ import bootstrap  # noqa: F401  -- sets sys.path (backend + frontend)
 import streamlit as st
 
 from core.config import Config
-from core.hashing import sha256_text
+from core.hashing import normalize_hash, sha256_text
 from inference import InferenceService
+from provenance.manifest import read_manifest
 from tampering import TamperingSimulator
 from training.params_store import (
     diff_params,
-    normalize_hash,
     parse_onchain_params,
     read_params_snapshot,
 )
@@ -50,11 +50,25 @@ def _verdict(passed: bool, ok_text: str, fail_text: str) -> None:
     (st.success if passed else st.error)(ok_text if passed else fail_text)
 
 
+def _artifact_source(model) -> str:
+    """Resolve where a registered model's bytes actually live.
+
+    ``metadataURI`` points at the provenance manifest, which records the
+    artifact location. Models registered before that split stored the artifact
+    URI directly on-chain, so fall back to it.
+    """
+    manifest = read_manifest(model.metadata_uri)
+    if manifest and manifest.get("artifact_uri"):
+        return str(manifest["artifact_uri"])
+    return model.metadata_uri
+
+
 def _render_single_param_table(params: dict, caption: str) -> None:
     st.caption(caption)
+    # Values are stringified: a column mixing ints, floats and text has no
+    # Arrow type, and Streamlit would coerce it with a console warning.
     st.dataframe(
-        [{"Parameter": k, "Value": v} for k, v in sorted(params.items())],
-        use_container_width=True,
+        [{"Parameter": k, "Value": str(v)} for k, v in sorted(params.items())],
         hide_index=True,
     )
 
@@ -288,8 +302,8 @@ def _render_artifact_tab() -> None:
         "artifact rather than supplied by hand."
     )
     st.caption(
-        "The location comes from the `metadataURI` stored at registration, so "
-        "you do not need to know where the file is."
+        "The location is resolved from the `metadataURI` stored at "
+        "registration, so you do not need to know where the file is."
     )
 
     model_id_a = st.number_input("Model ID", min_value=1, step=1, key="art_id")
@@ -304,7 +318,7 @@ def _render_artifact_tab() -> None:
                 return
 
             model = bc.get_model(model_id_a)
-            source = model.metadata_uri
+            source = _artifact_source(model)
             if not source:
                 st.warning("No artifact URI recorded for this model.")
                 return
@@ -548,10 +562,9 @@ def _render_tampering_tab() -> None:
         st.markdown("**Exactly which values changed** (first few)")
         st.dataframe(
             [
-                {"Location": s.location, "Before": s.before, "After": s.after}
+                {"Location": s.location, "Before": str(s.before), "After": str(s.after)}
                 for s in result.samples
             ],
-            use_container_width=True,
             hide_index=True,
         )
 
@@ -573,7 +586,12 @@ def _render_tampering_tab() -> None:
 # Page
 # ======================================================================
 
-page_header("Verification")
+page_header(
+    "Verification",
+    "Re-derive a hash from the artifact or text you have and compare it with "
+    "what the chain recorded. Every check you run is itself written back as an "
+    "on-chain audit record.",
+)
 render_automatic_audit_status()
 
 with st.expander("Which check should I use?"):

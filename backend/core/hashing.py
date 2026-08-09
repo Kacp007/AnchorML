@@ -124,41 +124,19 @@ def sha256_path(path: Union[str, Path]) -> str:
 # Conversions
 # ----------------------------------------------------------------------
 
+def normalize_hash(value: str) -> str:
+    """Lower-case a hash and drop any ``0x`` prefix.
+
+    Hashes reach us in both forms -- bare hex from Python, ``0x``-prefixed from
+    Solidity and pasted by users -- so every comparison funnels through here.
+    """
+    digest = str(value or "").strip().lower()
+    return digest[2:] if digest.startswith("0x") else digest
+
+
 def hash_to_bytes32(hash_hex: str) -> bytes:
     """Convert a hex hash string to raw 32 bytes (for Solidity ``bytes32``)."""
-    clean = hash_hex[2:] if hash_hex.startswith("0x") else hash_hex
+    clean = normalize_hash(hash_hex)
     if len(clean) != 64:
         raise ValueError(f"Expected 64 hex chars for bytes32, got {len(clean)}")
     return bytes.fromhex(clean)
-
-
-def bytes32_to_hex(raw: bytes) -> str:
-    """Convert raw bytes to a 0x-prefixed hex string."""
-    return "0x" + raw.hex()
-
-
-# ----------------------------------------------------------------------
-# Backward-compatible class wrapper
-# ----------------------------------------------------------------------
-
-class HashCalculator:
-    """Thin object wrapper preserving the historical static-method API.
-
-    New code should prefer the module-level functions above.
-    """
-
-    @staticmethod
-    def compute_sha256(file_path: Union[str, Path]) -> str:
-        return sha256_file(file_path)
-
-    @staticmethod
-    def compute_sha256_from_bytes(data: bytes) -> str:
-        return sha256_bytes(data)
-
-    @staticmethod
-    def hash_to_bytes32(hash_hex: str) -> bytes:
-        return hash_to_bytes32(hash_hex)
-
-    @staticmethod
-    def bytes32_to_hex(raw: bytes) -> str:
-        return bytes32_to_hex(raw)

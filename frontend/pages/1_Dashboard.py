@@ -26,9 +26,16 @@ except Exception:
 if not node_status(bc):
     st.stop()
 
-model_count = bc.get_model_count()
-audit_count = bc.get_audit_count()
-inference_count = bc.get_inference_count()
+try:
+    model_count = bc.get_model_count()
+    audit_count = bc.get_audit_count()
+    inference_count = bc.get_inference_count()
+except Exception:
+    st.error(
+        "The node is running but the contracts could not be read. Deploy them "
+        "with `npx hardhat run scripts/deploy.js --network localhost`."
+    )
+    st.stop()
 
 col1, col2, col3 = st.columns(3)
 col1.metric("Registered Models", model_count)
@@ -39,14 +46,14 @@ if model_count == 0 and inference_count == 0 and audit_count == 0:
     st.info(
         "Nothing recorded on-chain yet. Head to the **Train model** page to "
         "train and register your first model, then the **Inference** page to "
-        "record a query. Records now persist across node restarts."
+        "record a query."
     )
 
 if model_count > 0:
     section("Registered Models")
     show_bench = st.checkbox("Include benchmark scratch records", value=False)
     rows = []
-    for mid, m in enumerate_models(bc, include_benchmarks=show_bench):
+    for _, m in enumerate_models(bc, include_benchmarks=show_bench):
         rows.append({
             "ID": m.model_id,
             "Name": m.model_name,
@@ -59,7 +66,7 @@ if model_count > 0:
             "Active": m.is_active,
         })
     if rows:
-        st.dataframe(rows, use_container_width=True)
+        st.dataframe(rows)
     else:
         st.caption("Only benchmark scratch records present. Tick the box above to show them.")
 
@@ -77,4 +84,4 @@ if inference_count > 0:
             "Output Hash": short_hash(r.output_hash, 18, 4),
             "Time": format_timestamp(r.timestamp),
         })
-    st.dataframe(rows, use_container_width=True)
+    st.dataframe(rows)

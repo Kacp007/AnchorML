@@ -6,14 +6,14 @@ via Web3.py.
 
 import logging
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
 from web3 import Web3
 from web3.logs import DISCARD
 
 from core.config import Config
-from core.hashing import hash_to_bytes32
+from core.hashing import hash_to_bytes32, normalize_hash
 from core.wallet import WalletIdentity
 
 logger = logging.getLogger(__name__)
@@ -103,19 +103,18 @@ class BlockchainService:
 
         self.w3 = Web3(Web3.HTTPProvider(rpc_url or Config.RPC_URL))
         self.wallet = wallet
-        self._private_key = (
-            wallet.private_key if wallet is not None else private_key or Config.PRIVATE_KEY
-        )
-        if self._private_key:
-            self._account = self.w3.eth.account.from_key(self._private_key)
-            self.address = self._account.address
-        elif wallet is not None:
-            # Address-only contexts are the extension point for MetaMask/SIWE.
-            # They may build transactions, but Python cannot sign them.
-            self._account = None
+        self._last_receipt = None
+        self._role_ids: Dict[str, bytes] = {}
+        if wallet is not None:
+            # A browser wallet can build transactions here but must sign them
+            # itself; Python never sees its key.
+            self._private_key = None
             self.address = Web3.to_checksum_address(wallet.address)
         else:
-            raise ValueError("A signing key or wallet identity is required")
+            self._private_key = private_key or Config.PRIVATE_KEY
+            if not self._private_key:
+                raise ValueError("A signing key or wallet identity is required")
+            self.address = self.w3.eth.account.from_key(self._private_key).address
 
         self.access = self._load_contract("AccessRegistry", Config.ACCESS_ADDRESS)
         self.registry = self._load_contract(
@@ -172,14 +171,6 @@ class BlockchainService:
             raise RuntimeError(
                 "This wallet is externally managed. Build the transaction and "
                 "ask its provider (for example MetaMask) to sign it."
-            )
-        if (
-            self.wallet is not None
-            and self.wallet.provider == "anvil-demo"
-            and self.w3.eth.chain_id != 1337
-        ):
-            raise RuntimeError(
-                "Anvil demo keys are restricted to the local chain ID 1337."
             )
 
         t0 = time.perf_counter()
@@ -348,21 +339,14 @@ class BlockchainService:
             model_id, self._to_bytes32(model_hash)
         ).call()
 
-    def get_models_by_owner(self, owner: str) -> List[int]:
-        return self.registry.functions.getModelsByOwner(
-            Web3.to_checksum_address(owner)
-        ).call()
-
     def find_model_by_hash(self, query_hash: str) -> Optional[ModelRecord]:
         """Return the first model whose model/provenance/dataset hash matches.
 
         There is no on-chain reverse index, so this scans every registered
-        model. Matching is case-insensitive and ignores a ``0x`` prefix.
-        Returns ``None`` when nothing matches or the chain is unreachable.
+        model. Returns ``None`` when nothing matches or the chain is
+        unreachable.
         """
-        target = (query_hash or "").strip().lower()
-        if target.startswith("0x"):
-            target = target[2:]
+        target = normalize_hash(query_hash)
         if not target:
             return None
         try:
@@ -374,23 +358,28 @@ class BlockchainService:
                 m = self.get_model(mid)
             except Exception:
                 continue
-            for h in (m.model_hash, m.provenance_hash, m.dataset_hash):
-                norm = (h or "").strip().lower()
-                if norm.startswith("0x"):
-                    norm = norm[2:]
-                if norm and norm == target:
-                    return m
+            if any(
+                normalize_hash(h) == target
+                for h in (m.model_hash, m.provenance_hash, m.dataset_hash)
+            ):
+                return m
         return None
 
     # ------------------------------------------------------------------
     # ModelAudit
     # ------------------------------------------------------------------
 
+    def _role_id(self, name: str) -> bytes:
+        """Read a role constant, caching it -- role ids are immutable."""
+        if name not in self._role_ids:
+            self._role_ids[name] = self.access.functions[name]().call()
+        return self._role_ids[name]
+
     def get_auditor_role(self) -> bytes:
-        return self.access.functions.AUDITOR_ROLE().call()
+        return self._role_id("AUDITOR_ROLE")
 
     def get_default_admin_role(self) -> bytes:
-        return self.access.functions.DEFAULT_ADMIN_ROLE().call()
+        return self._role_id("DEFAULT_ADMIN_ROLE")
 
     def has_role(self, role: bytes, address: Optional[str] = None) -> bool:
         account = Web3.to_checksum_address(address or self.address)
@@ -410,13 +399,6 @@ class BlockchainService:
         fn = self.access.functions.grantRole(self.get_auditor_role(), account)
         return self.build_transaction(fn, from_address)
 
-    def grant_auditor(self, address: str) -> Dict[str, Any]:
-        account = Web3.to_checksum_address(address)
-        info = self._send_tx(
-            self.access.functions.grantRole(self.get_auditor_role(), account)
-        )
-        return {"tx_hash": info.tx_hash, "address": account, "receipt": info}
-
     def build_revoke_auditor_transaction(
         self, address: str, from_address: Optional[str] = None
     ) -> Dict[str, Any]:
@@ -424,13 +406,6 @@ class BlockchainService:
         account = Web3.to_checksum_address(address)
         fn = self.access.functions.revokeRole(self.get_auditor_role(), account)
         return self.build_transaction(fn, from_address)
-
-    def revoke_auditor(self, address: str) -> Dict[str, Any]:
-        account = Web3.to_checksum_address(address)
-        info = self._send_tx(
-            self.access.functions.revokeRole(self.get_auditor_role(), account)
-        )
-        return {"tx_hash": info.tx_hash, "address": account, "receipt": info}
 
     def _record_audit_fn(
         self,
@@ -577,11 +552,6 @@ class BlockchainService:
             self._to_bytes32(output_hash),
         ).call()
 
-    def get_records_by_user(self, user: str) -> List[int]:
-        return self.inference.functions.getRecordsByUser(
-            Web3.to_checksum_address(user)
-        ).call()
-
     # ------------------------------------------------------------------
     # Chain inspection (used by the ledger visualisation)
     # ------------------------------------------------------------------
@@ -592,9 +562,6 @@ class BlockchainService:
 
     def get_latest_block_number(self) -> int:
         return self.w3.eth.block_number
-
-    def get_transaction_receipt(self, tx_hash: str) -> Dict[str, Any]:
-        return dict(self.w3.eth.get_transaction_receipt(tx_hash))
 
     def collect_chain_events(self, from_block: int, to_block: int) -> Dict[int, List[Dict[str, Any]]]:
         """Decode our contracts' events across a block range.
@@ -664,7 +631,7 @@ class BlockchainService:
         Falls back to reading the on-chain counter if the log cannot be
         decoded (keeps behaviour robust across ABI variations).
         """
-        receipt = getattr(self, "_last_receipt", None)
+        receipt = self._last_receipt
         if receipt is not None:
             try:
                 logs = contract.events[event_name]().process_receipt(receipt, errors=DISCARD)

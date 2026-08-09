@@ -1,5 +1,4 @@
-"""Durable snapshots of the hyper-parameters a model was actually trained with.
-"""
+"""Durable snapshots of the hyper-parameters a model was actually trained with."""
 
 from __future__ import annotations
 
@@ -10,6 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from core.config import Config
+from core.hashing import normalize_hash
 
 if TYPE_CHECKING:  # keep provenance/CLI imports out of the runtime path
     from training.base import TrainingResult
@@ -31,12 +31,6 @@ class ParamDiffRow:
     @property
     def matches(self) -> bool:
         return self.status == "match"
-
-
-def normalize_hash(value: str) -> str:
-    """Lower-case a hash and drop any ``0x`` prefix."""
-    digest = str(value or "").strip().lower()
-    return digest[2:] if digest.startswith("0x") else digest
 
 
 def _snapshot_path(model_hash: str) -> Path:

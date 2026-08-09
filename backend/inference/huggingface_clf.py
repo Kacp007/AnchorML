@@ -1,7 +1,6 @@
 """Inference backend for locally-saved HuggingFace classification models."""
 
 import logging
-from pathlib import Path
 
 from inference.base import BaseInferenceBackend, load_label_map
 from inference.registry import register

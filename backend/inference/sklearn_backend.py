@@ -1,7 +1,6 @@
 """Inference backend for sklearn .joblib models."""
 
 import logging
-from pathlib import Path
 
 import joblib
 import numpy as np

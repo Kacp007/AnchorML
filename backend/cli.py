@@ -7,12 +7,11 @@ Run ``python cli.py --help`` for usage.
 import json
 import logging
 import sys
-from datetime import datetime, timezone
 
 import click
 
 from core.blockchain import BlockchainService
-from core.config import Config
+from core.formatting import format_accuracy, format_timestamp
 from inference import InferenceService
 from training import TrainingService, list_trainers, get_trainer_class
 
@@ -28,15 +27,6 @@ def _setup_logging(verbose: bool) -> None:
 
 def _bc() -> BlockchainService:
     return BlockchainService()
-
-
-def _fmt_ts(ts: int) -> str:
-    return datetime.fromtimestamp(int(ts), tz=timezone.utc).strftime("%Y-%m-%d %H:%M") if ts else "-"
-
-
-def _fmt_accuracy(basis_points: int) -> str:
-    """Generative models register accuracy 0; show n/a instead of 0.00%."""
-    return "n/a" if not basis_points or basis_points <= 0 else f"{basis_points / 100:.2f}%"
 
 
 def _parse_params(raw: tuple) -> dict:
@@ -201,8 +191,8 @@ def list_models(owner):
         status = "active" if m.is_active else "inactive"
         click.echo(
             f"[{m.model_id}] {m.model_name} v{m.model_version}  "
-            f"type={m.model_type}  acc={_fmt_accuracy(m.accuracy)}  "
-            f"owner={m.owner[:10]}...  {_fmt_ts(m.timestamp)}  [{status}]"
+            f"type={m.model_type}  acc={format_accuracy(m.accuracy)}  "
+            f"owner={m.owner[:10]}...  {format_timestamp(m.timestamp)}  [{status}]"
         )
 
 
@@ -225,7 +215,7 @@ def list_records(user):
             continue
         click.echo(
             f"[{r.record_id}] model={r.model_id}  user={r.user[:10]}...  "
-            f"in={r.input_hash[:16]}...  out={r.output_hash[:16]}...  {_fmt_ts(r.timestamp)}"
+            f"in={r.input_hash[:16]}...  out={r.output_hash[:16]}...  {format_timestamp(r.timestamp)}"
         )
 
 

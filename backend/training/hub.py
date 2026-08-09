@@ -58,14 +58,6 @@ def check_repo(repo_id: str, repo_type: str, token: Optional[str] = None) -> Tup
         return False, f"Could not verify '{rid}' ({type(e).__name__}). You can still try to train."
 
 
-def check_model(repo_id: str, token: Optional[str] = None) -> Tuple[bool, str]:
-    return check_repo(repo_id, "model", token)
-
-
-def check_dataset(repo_id: str, token: Optional[str] = None) -> Tuple[bool, str]:
-    return check_repo(repo_id, "dataset", token)
-
-
 def list_dataset_columns(
     repo_id: str, token: Optional[str] = None
 ) -> Tuple[List[str], str]:
