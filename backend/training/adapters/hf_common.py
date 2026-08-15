@@ -9,6 +9,7 @@ Without a token we simply keep the local artifact (no failure).
 from __future__ import annotations
 
 import logging
+import shutil
 from pathlib import Path
 from typing import Optional
 
@@ -72,3 +73,16 @@ def maybe_push(
             logger.info("Pushed model to Hub: %s", ref)
             return ref
     return fallback_uri
+
+
+def discard_trainer_checkpoints(out_dir: Path) -> None:
+    """Remove Hugging Face ``checkpoint-*`` trees before hashing the artifact.
+
+    Epoch checkpoints include optimizer state and would otherwise be folded
+    into the model hash, which can take tens of minutes and is not the
+    registered artifact.
+    """
+    for path in out_dir.glob("checkpoint-*"):
+        if path.is_dir():
+            shutil.rmtree(path, ignore_errors=True)
+            logger.info("Removed trainer checkpoint %s", path.name)

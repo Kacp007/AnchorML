@@ -81,10 +81,10 @@ def update_registration_telemetry(
         "tx_cost_wei": gas.get("tx_cost_wei"),
         "tx_cost_gwei": gas.get("tx_cost_gwei"),
         "tx_cost_eth": gas.get("tx_cost_eth"),
-        "sign_ms": gas.get("sign_ms"),
-        "submit_ms": gas.get("submit_ms"),
-        "mined_ms": gas.get("mined_ms"),
-        "total_ms": gas.get("total_ms"),
+        "sign_ms": float(gas.get("sign_ms") or 0),
+        "submit_ms": float(gas.get("submit_ms") or 0),
+        "mined_ms": float(gas.get("mined_ms") or 0),
+        "total_ms": float(gas.get("total_ms") or 0),
     }
     payload["updated_at"] = _utc_now()
     path = _telemetry_path(model_hash)

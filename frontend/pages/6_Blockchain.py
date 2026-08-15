@@ -10,6 +10,7 @@ from components.ui import (
     friendly_error,
     get_bc,
     node_status,
+    open_inspect,
     page_header,
     short_hash,
 )
@@ -116,8 +117,23 @@ for block_num in range(latest, from_block - 1, -1):
             for rec in records:
                 tag = _KIND_ICON.get(rec["kind"], rec["kind"].upper())
                 st.markdown(f"**[{tag}]** {rec['label']}")
+                args = rec.get("args") or {}
+                inspect_key = f"inspect_{rec['kind']}_{block_num}_{rec['tx_hash'][-12:]}"
+                if rec["kind"] == "model" and args.get("modelId") is not None:
+                    if st.button("Inspect model", key=inspect_key):
+                        open_inspect(model_id=int(args["modelId"]))
+                elif rec["kind"] == "inference" and args.get("modelId") is not None:
+                    if st.button("Inspect inference", key=inspect_key):
+                        open_inspect(
+                            model_id=int(args["modelId"]),
+                            record_id=int(args["recordId"]) if args.get("recordId") is not None else None,
+                            section="Inferences",
+                        )
+                elif rec["kind"] == "audit" and args.get("modelId") is not None:
+                    if st.button("Inspect audited model", key=inspect_key):
+                        open_inspect(model_id=int(args["modelId"]))
                 with st.expander("Details", expanded=False):
-                    copyable_fields({"tx": rec["tx_hash"], **rec["args"]})
+                    copyable_fields({"tx": rec["tx_hash"], **args})
 
     if block_num > from_block:
         st.markdown(

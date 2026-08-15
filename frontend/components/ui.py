@@ -9,13 +9,40 @@ duplicated snippets that previously lived in individual pages.
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional, Sequence
 
 import streamlit as st
 
-from core.formatting import format_accuracy, format_timestamp  # noqa: F401 -- re-exported for pages
+from core.formatting import (  # noqa: F401 -- re-exported for pages
+    format_accuracy,
+    format_duration_ms,
+    format_timestamp,
+)
+
+INSPECT_PAGE = Path(__file__).resolve().parent.parent / "pages" / "4_Inspect.py"
+INSPECT_PENDING_KEY = "inspect_pending"
+INSPECT_MODEL_KEY = "inspect_model_id"
+INSPECT_RECORD_KEY = "inspect_record_id"
 
 _LABEL_RE = re.compile(r"^[a-zA-Z0-9._-]+$")
+
+
+def open_inspect(
+    *,
+    model_id: Optional[int] = None,
+    record_id: Optional[int] = None,
+    section: Optional[str] = None,
+    query_hash: Optional[str] = None,
+) -> None:
+    """Jump to Inspect with a model (and optional inference record) selected."""
+    st.session_state[INSPECT_PENDING_KEY] = {
+        "model_id": int(model_id) if model_id is not None else None,
+        "record_id": int(record_id) if record_id is not None else None,
+        "section": section,
+        "query_hash": (query_hash or "").strip() or None,
+    }
+    st.switch_page(str(INSPECT_PAGE))
 
 
 def page_header(title: str, description: str = "") -> None:

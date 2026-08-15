@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, Optional
 
-from training.adapters.hf_common import maybe_push
+from training.adapters.hf_common import discard_trainer_checkpoints, maybe_push
 from training.base import BaseTrainer, TrainingResult
 from training.data import compute_dataset_hash, load_hf_dataset, require_columns
 from training.registry import register
@@ -113,7 +113,7 @@ class HuggingFaceCausalLMTrainer(BaseTrainer):
             num_train_epochs=merged["epochs"],
             per_device_train_batch_size=merged["batch_size"],
             learning_rate=merged["learning_rate"],
-            save_strategy="epoch",
+            save_strategy="no",
             logging_steps=50,
             report_to="none",
         )
@@ -136,6 +136,7 @@ class HuggingFaceCausalLMTrainer(BaseTrainer):
             {"trainer_type": self.trainer_type, "task_type": self.task_type},
         )
 
+        discard_trainer_checkpoints(out_dir)
         model_hash = self._hash_directory(out_dir)
         artifact_uri = maybe_push(
             out_dir, push_to_hub, hub_repo_id, hub_token, fallback_uri=str(out_dir)

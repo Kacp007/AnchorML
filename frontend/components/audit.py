@@ -9,6 +9,7 @@ import streamlit as st
 from components.ui import friendly_error, get_bc
 from components.wallet import (
     begin_wallet_transaction,
+    complete_wallet_receipt,
     get_auth_context,
     poll_wallet_transaction,
 )
@@ -30,8 +31,8 @@ def render_automatic_audit_status() -> None:
         st.error(f"Automatic audit transaction rejected: {tx_state.error}")
     elif tx_state.status == "success":
         try:
+            receipt = complete_wallet_receipt(tx_state.tx_hash, key=_TX_KEY)
             bc = get_bc()
-            receipt = bc.wait_for_transaction(tx_state.tx_hash)
             audit_id = bc.audit_id_from_last_receipt()
             pending = st.session_state.pop(_PENDING_KEY, {})
             st.session_state[_LAST_KEY] = {
@@ -39,7 +40,7 @@ def render_automatic_audit_status() -> None:
                 "operation": pending.get("operation", "verification"),
                 "passed": pending.get("passed"),
                 "tx_hash": tx_state.tx_hash,
-                "gas": receipt.gas_used,
+                "gas": receipt.get("gas_used"),
             }
             st.rerun()
         except Exception as exc:
@@ -94,5 +95,9 @@ def queue_automatic_audit(
     }
     # Drop the previous banner so it cannot be mistaken for this action's audit.
     st.session_state.pop(_LAST_KEY, None)
-    begin_wallet_transaction(_TX_KEY, tx)
+    begin_wallet_transaction(
+        _TX_KEY,
+        tx,
+        label=f"Record on-chain audit: {operation}",
+    )
     return True

@@ -30,6 +30,8 @@ _CHALLENGE_KEY = "wallet_auth_challenge"
 _AUTH_PENDING_KEY = "wallet_auth_pending"
 _HANDLER_KEY = "_wallet_handler"
 _TX_PREFIX = "wallet_tx:"
+_TX_META_PREFIX = "wallet_tx_meta:"
+_PENDING_OP_KEY = "wallet_pending_operation"
 
 
 class AppRole(str, Enum):
@@ -264,6 +266,9 @@ def render_wallet_sidebar(context: AuthContext) -> None:
         st.caption(f"`{context.address}`")
         st.success(context.role.value.upper())
         st.caption(f"Network: AI Audit Anvil ({Config.CHAIN_ID})")
+        pending = pending_wallet_operation()
+        if pending:
+            st.warning(f"MetaMask: {pending['label']}")
         if st.button("Log out", width="stretch"):
             _clear_auth()
             context.handler.forget("siwe-login")
@@ -291,21 +296,43 @@ def _hex_quantity(value: Any) -> str:
     return hex(int(value))
 
 
+def _to_hex_data(value: Any) -> str:
+    from core.blockchain import canonical_calldata
+
+    return canonical_calldata(value)
+
+
 def normalize_wallet_transaction(tx: dict[str, Any]) -> dict[str, Any]:
-    """Convert a Web3.py transaction into an EIP-1193 request payload."""
+    """Convert a Web3.py transaction into a minimal EIP-1193 payload.
+
+    Nonce, gas and gasPrice are left to MetaMask. Pinning a Python-side nonce
+    or Anvil's gas price is what makes the second (replayed) popup fail after
+    the first send already mined.
+    """
     normalized: dict[str, Any] = {
         "from": Web3.to_checksum_address(tx["from"]),
         "to": Web3.to_checksum_address(tx["to"]),
-        "data": tx.get("data", "0x"),
+        "data": _to_hex_data(tx.get("data", "0x")),
+        "chainId": hex(int(tx.get("chainId") or Config.CHAIN_ID)),
     }
-    for key in ("value", "gas", "gasPrice", "maxFeePerGas", "maxPriorityFeePerGas"):
-        if key in tx and tx[key] is not None:
-            normalized[key] = _hex_quantity(tx[key])
+    value = tx.get("value") or 0
+    if int(value) != 0:
+        normalized["value"] = _hex_quantity(value)
     return normalized
 
 
-def begin_wallet_transaction(key: str, tx: dict[str, Any]) -> None:
+def begin_wallet_transaction(
+    key: str, tx: dict[str, Any], *, label: str = ""
+) -> None:
     st.session_state[_TX_PREFIX + key] = normalize_wallet_transaction(tx)
+    st.session_state[_TX_META_PREFIX + key] = {
+        "label": label or key.replace("-", " "),
+        "prompted_at": time.perf_counter(),
+    }
+    st.session_state[_PENDING_OP_KEY] = {
+        "key": key,
+        "label": label or key.replace("-", " "),
+    }
     st.rerun()
 
 
@@ -316,6 +343,77 @@ def wallet_transaction_pending(key: str) -> bool:
     it", so a result is never shown as anchored when no signature happened.
     """
     return (_TX_PREFIX + key) in st.session_state
+
+
+def pending_wallet_operation() -> Optional[dict[str, str]]:
+    """The in-flight MetaMask operation, if any."""
+    pending = st.session_state.get(_PENDING_OP_KEY)
+    if not pending:
+        return None
+    if not wallet_transaction_pending(pending.get("key", "")):
+        return None
+    return pending
+
+
+def render_pending_wallet_prompt() -> None:
+    """Always-visible banner so a late MetaMask popup is not a mystery."""
+    pending = pending_wallet_operation()
+    if not pending:
+        return
+    st.warning(
+        f"**Waiting for MetaMask:** {pending['label']}. "
+        "Confirm or reject the request in the wallet popup. If you already "
+        "confirmed and this banner is still here, click the button below — "
+        "the first send may have mined even when MetaMask reports a later "
+        "replay as failed."
+    )
+    if st.button("I confirmed — check the chain", type="primary"):
+        st.rerun()
+
+
+def _clear_wallet_tx(key: str, *, keep_meta: bool = False) -> dict[str, Any]:
+    context = get_auth_context()
+    context.handler.forget(f"tx:{key}")
+    st.session_state.pop(_TX_PREFIX + key, None)
+    pending = st.session_state.get(_PENDING_OP_KEY) or {}
+    if pending.get("key") == key:
+        st.session_state.pop(_PENDING_OP_KEY, None)
+    if keep_meta:
+        return st.session_state.get(_TX_META_PREFIX + key, {})
+    return st.session_state.pop(_TX_META_PREFIX + key, {})
+
+
+def _recover_mined_hash(tx: dict[str, Any]) -> Optional[str]:
+    try:
+        from components.ui import get_bc
+
+        return get_bc().find_sent_transaction(tx)
+    except Exception:
+        return None
+
+
+def _timings_for_receipt(receipt, meta: dict[str, Any], confirmed_at: float) -> dict[str, Any]:
+    data = receipt.as_dict()
+    prompted_at = meta.get("prompted_at")
+    if not isinstance(prompted_at, (int, float)):
+        return data
+    mined_at = time.perf_counter()
+    data["sign_ms"] = round(max(0.0, confirmed_at - prompted_at) * 1000, 3)
+    # Broadcast happens inside MetaMask; it is not a separate Python step.
+    data["submit_ms"] = 0.0
+    data["mined_ms"] = round(max(0.0, mined_at - confirmed_at) * 1000, 3)
+    data["total_ms"] = round(max(0.0, mined_at - prompted_at) * 1000, 3)
+    return data
+
+
+def complete_wallet_receipt(tx_hash: str, *, key: str):
+    """Wait for a browser-signed tx and attach MetaMask-path timings."""
+    from components.ui import get_bc
+
+    meta = st.session_state.pop(_TX_META_PREFIX + key, {})
+    confirmed_at = time.perf_counter()
+    receipt = get_bc().wait_for_transaction(tx_hash)
+    return _timings_for_receipt(receipt, meta, confirmed_at)
 
 
 def poll_wallet_transaction(key: str) -> WalletTxResult:
@@ -332,10 +430,19 @@ def poll_wallet_transaction(key: str) -> WalletTxResult:
         key=f"tx:{key}",
     )
     if status == "pending":
+        recovered = _recover_mined_hash(tx)
+        if recovered:
+            _clear_wallet_tx(key, keep_meta=True)
+            return WalletTxResult(status="success", tx_hash=recovered)
         return WalletTxResult(status="pending")
 
-    context.handler.forget(f"tx:{key}")
-    st.session_state.pop(state_key, None)
     if status == "error":
+        recovered = _recover_mined_hash(tx)
+        if recovered:
+            _clear_wallet_tx(key, keep_meta=True)
+            return WalletTxResult(status="success", tx_hash=recovered)
+        _clear_wallet_tx(key)
         return WalletTxResult(status="error", error=str(result))
+
+    _clear_wallet_tx(key, keep_meta=True)
     return WalletTxResult(status="success", tx_hash=str(result))

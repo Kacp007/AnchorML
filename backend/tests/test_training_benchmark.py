@@ -139,5 +139,23 @@ class TrainingTelemetryTests(unittest.TestCase):
         )
 
 
+class GeneralBenchmarkPersistTests(unittest.TestCase):
+    def test_latest_suite_round_trips(self):
+        from benchmark import (
+            read_latest_general_benchmark,
+            write_general_benchmark_results,
+        )
+
+        payload = {"register": {"avg_gas": 210000, "avg_ms": 12.5}}
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(Config, "BENCHMARK_RESULTS_DIR", directory):
+                path = write_general_benchmark_results(payload)
+                self.assertTrue(path.exists())
+                saved = read_latest_general_benchmark()
+        self.assertEqual(saved["results"]["register"]["avg_gas"], 210000)
+        self.assertIn("saved_at", saved)
+        self.assertIn("hardware", saved)
+
+
 if __name__ == "__main__":
     unittest.main()

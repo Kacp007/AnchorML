@@ -5,14 +5,20 @@ transactions (latency + gas), AI inference, and the full end-to-end pipeline.
 Also records the hardware/software environment so results are reproducible.
 """
 
+import json
 import logging
 import os
 import statistics
 import time
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional
 
+from core.config import Config
 from core.hashing import sha256_bytes, sha256_text
+
+GENERAL_BENCHMARK_FILE = "general_latest.json"
 
 logger = logging.getLogger(__name__)
 
@@ -311,3 +317,34 @@ class Benchmark:
             summary["end_to_end"] = [self.bench_e2e().as_dict()]
 
         return summary
+
+
+def write_general_benchmark_results(results: Dict[str, Any]) -> Path:
+    """Persist the latest synthetic suite so Inspect can compare a real run."""
+    path = Path(Config.BENCHMARK_RESULTS_DIR) / GENERAL_BENCHMARK_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "schema_version": "1",
+        "saved_at": datetime.now(timezone.utc).isoformat(),
+        "hardware": capture_hardware(),
+        "results": results,
+    }
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(
+        json.dumps(payload, indent=2, sort_keys=True),
+        encoding="utf-8",
+    )
+    temporary.replace(path)
+    return path
+
+
+def read_latest_general_benchmark() -> Optional[Dict[str, Any]]:
+    """Return the last saved synthetic suite, or ``None`` when missing."""
+    path = Path(Config.BENCHMARK_RESULTS_DIR) / GENERAL_BENCHMARK_FILE
+    try:
+        if not path.exists():
+            return None
+        value = json.loads(path.read_text(encoding="utf-8"))
+        return value if isinstance(value, dict) else None
+    except (OSError, ValueError, json.JSONDecodeError):
+        return None

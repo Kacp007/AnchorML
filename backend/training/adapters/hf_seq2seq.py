@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, Optional
 
-from training.adapters.hf_common import maybe_push
+from training.adapters.hf_common import discard_trainer_checkpoints, maybe_push
 from training.base import BaseTrainer, TrainingResult
 from training.data import compute_dataset_hash, load_hf_dataset_dict, require_columns
 from training.registry import register
@@ -125,6 +125,7 @@ class HuggingFaceSeq2SeqTrainer(BaseTrainer):
             learning_rate=merged["learning_rate"],
             eval_strategy="epoch",
             save_strategy="epoch",
+            save_total_limit=1,
             load_best_model_at_end=True,
             logging_steps=50,
             report_to="none",
@@ -151,6 +152,7 @@ class HuggingFaceSeq2SeqTrainer(BaseTrainer):
             {"trainer_type": self.trainer_type, "task_type": self.task_type},
         )
 
+        discard_trainer_checkpoints(out_dir)
         model_hash = self._hash_directory(out_dir)
         artifact_uri = maybe_push(
             out_dir, push_to_hub, hub_repo_id, hub_token, fallback_uri=str(out_dir)

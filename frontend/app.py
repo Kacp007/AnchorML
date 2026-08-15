@@ -14,7 +14,12 @@ import bootstrap  # noqa: E402,F401  -- sets sys.path (backend + frontend)
 import streamlit as st  # noqa: E402
 
 from components.ui import sidebar_status
-from components.wallet import AppRole, render_wallet_auth, render_wallet_sidebar
+from components.wallet import (
+    AppRole,
+    render_pending_wallet_prompt,
+    render_wallet_auth,
+    render_wallet_sidebar,
+)
 
 st.set_page_config(
     page_title="AI Audit",
@@ -31,7 +36,7 @@ if auth is None:
 
 read_pages = [
     st.Page(str(_pages_dir / "1_Dashboard.py"), title="Dashboard", default=True),
-    st.Page(str(_pages_dir / "4_Verify.py"), title="Verify"),
+    st.Page(str(_pages_dir / "4_Inspect.py"), title="Inspect"),
     st.Page(str(_pages_dir / "6_Blockchain.py"), title="Blockchain"),
 ]
 write_pages = [
@@ -50,4 +55,5 @@ if auth.role == AppRole.ADMIN:
 pg = st.navigation(pages)
 render_wallet_sidebar(auth)
 sidebar_status()
+render_pending_wallet_prompt()
 pg.run()

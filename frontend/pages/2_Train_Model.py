@@ -1,7 +1,6 @@
 """Train Model -- task-driven training with provenance and on-chain registration."""
 
 import json
-import time
 from datetime import datetime
 import bootstrap  # noqa: F401  -- sets sys.path (backend + frontend)
 
@@ -17,12 +16,15 @@ from components.ui import (
     get_bc,
     has_gpu,
     hub_repo_feedback,
+    open_inspect,
     page_header,
     section,
     validate_label,
 )
 from components.wallet import (
     begin_wallet_transaction,
+    complete_wallet_receipt,
+    pending_wallet_operation,
     poll_wallet_transaction,
     wallet_transaction_pending,
 )
@@ -211,8 +213,11 @@ def _submit_registration(run) -> None:
         metadata_uri=reg.metadata_uri,
     )
     run.pop("registration_error", None)
-    st.session_state["registration_benchmark_started"] = time.perf_counter()
-    begin_wallet_transaction("register-model", tx)
+    begin_wallet_transaction(
+        "register-model",
+        tx,
+        label=f"Register {result.model_name} v{result.model_version} on-chain",
+    )
 
 
 def _show_result_metrics(result):
@@ -401,28 +406,14 @@ if push_hub and is_hf:
 # the run and the state of its transaction are always read together.
 registration_tx = poll_wallet_transaction("register-model")
 if registration_tx.status == "error":
-    st.session_state.pop("registration_benchmark_started", None)
     if st.session_state.get(_RUN_KEY):
         st.session_state[_RUN_KEY]["registration_error"] = registration_tx.error
 elif registration_tx.status == "success":
     try:
         bc = get_bc()
-        receipt = bc.wait_for_transaction(registration_tx.tx_hash)
-        receipt_data = receipt.as_dict()
-        registration_started = st.session_state.pop(
-            "registration_benchmark_started",
-            None,
+        receipt_data = complete_wallet_receipt(
+            registration_tx.tx_hash, key="register-model"
         )
-        if registration_started is not None:
-            receipt_data["total_ms"] = round(
-                (time.perf_counter() - registration_started) * 1000,
-                3,
-            )
-            # Browser signing, submission and mining happen inside MetaMask.
-            # Only their combined wall-clock duration is observable here.
-            receipt_data["sign_ms"] = None
-            receipt_data["submit_ms"] = None
-            receipt_data["mined_ms"] = None
         run = st.session_state.get(_RUN_KEY)
         outcome = run["outcome"] if run else None
         if outcome and outcome.registration:
@@ -463,7 +454,15 @@ st.caption(
     "that anchors those hashes on-chain. Leaving the page mid-run is safe; the "
     "result is kept and shown when you come back."
 )
-if st.button("Train", type="primary", width="stretch"):
+_pending_wallet = pending_wallet_operation()
+if _pending_wallet:
+    st.caption(f"Train is paused until MetaMask finishes: {_pending_wallet['label']}.")
+if st.button(
+    "Train",
+    type="primary",
+    width="stretch",
+    disabled=bool(_pending_wallet),
+):
     errors = []
     if not (dataset or "").strip():
         errors.append("Dataset cannot be empty.")
@@ -579,26 +578,39 @@ if run:
                 f"Registered on-chain. Model ID: {reg.model_id} | "
                 f"TX: `{reg.tx_hash}` | gas: {gas}"
             )
+            if st.button("Inspect this model", key="train_inspect_model"):
+                open_inspect(model_id=reg.model_id, query_hash=result.model_hash)
         elif wallet_transaction_pending("register-model"):
             st.info("Waiting for you to confirm the registration in MetaMask.")
         else:
-            rejected = run.get("registration_error")
-            st.warning(
-                "Not anchored on-chain: "
-                + (
-                    f"MetaMask rejected the registration ({rejected})."
-                    if rejected
-                    else "the registration transaction has not been signed."
+            already = get_bc().find_model_by_hash(result.model_hash)
+            if already is not None:
+                outcome.registration.model_id = already.model_id
+                st.success(
+                    f"Registered on-chain as model ID {already.model_id}. "
+                    "MetaMask reported a later replay as failed, but the "
+                    "original transaction had already mined."
                 )
-                + " The model is trained and its manifest is written, but "
-                "nothing verifiable exists on the chain until you sign.",
-                icon="⚠️",
-            )
-            if st.button("Sign the registration now", type="primary"):
-                try:
-                    _submit_registration(run)
-                except Exception as exc:
-                    st.error(friendly_error(exc))
+                if st.button("Inspect this model", key="train_inspect_existing"):
+                    open_inspect(model_id=already.model_id, query_hash=result.model_hash)
+            else:
+                rejected = run.get("registration_error")
+                st.warning(
+                    "Not anchored on-chain: "
+                    + (
+                        f"MetaMask rejected the registration ({rejected})."
+                        if rejected
+                        else "the registration transaction has not been signed."
+                    )
+                    + " The model is trained and its manifest is written, but "
+                    "nothing verifiable exists on the chain until you sign.",
+                    icon="⚠️",
+                )
+                if st.button("Sign the registration now", type="primary"):
+                    try:
+                        _submit_registration(run)
+                    except Exception as exc:
+                        st.error(friendly_error(exc))
         st.code(
             f"Provenance hash: {reg.provenance_hash}\n"
             f"Metadata URI:    {reg.metadata_uri}\n"

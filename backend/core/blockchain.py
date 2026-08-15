@@ -19,6 +19,43 @@ from core.wallet import WalletIdentity
 logger = logging.getLogger(__name__)
 
 
+def canonical_calldata(value: Any) -> str:
+    """Normalise contract calldata for comparison and EIP-1193 payloads."""
+    if value is None:
+        return "0x"
+    if isinstance(value, (bytes, bytearray)):
+        return "0x" + bytes(value).hex()
+    text = str(value).strip().lower()
+    return text if text.startswith("0x") else "0x" + text
+
+
+def receipt_succeeded(receipt: Any) -> bool:
+    """True when a mined receipt has status 1.
+
+    web3.py may expose ``status`` as an ``int`` or as ``HexBytes(b'\\x01')``.
+    Comparing the latter to ``1`` is True for inequality, which used to mark
+    successful MetaMask transactions as reverted.
+    """
+    getter = getattr(receipt, "get", None)
+    status = getter("status", 0) if callable(getter) else getattr(receipt, "status", 0)
+    if isinstance(status, (bytes, bytearray)):
+        return int.from_bytes(status, "big") == 1
+    try:
+        return int(status) == 1
+    except (TypeError, ValueError):
+        return False
+
+
+def _tx_hash_hex(value: Any) -> str:
+    if hasattr(value, "hex") and not isinstance(value, str):
+        text = value.hex()
+    else:
+        text = str(value).strip()
+    if text.startswith("0x"):
+        return text
+    return "0x" + text
+
+
 @dataclass
 class TxReceiptInfo:
     tx_hash: str
@@ -208,10 +245,11 @@ class BlockchainService:
         self, tx_hash: str, timeout: int = 120
     ) -> TxReceiptInfo:
         """Wait for a browser-submitted transaction and retain its receipt."""
+        tx_hash = _tx_hash_hex(tx_hash)
         t0 = time.perf_counter()
         receipt = self.w3.eth.wait_for_transaction_receipt(tx_hash, timeout=timeout)
         elapsed = (time.perf_counter() - t0) * 1000
-        if receipt.get("status", 0) != 1:
+        if not receipt_succeeded(receipt):
             raise RuntimeError(f"Transaction reverted: {tx_hash}")
         effective_gas_price = receipt.get("effectiveGasPrice") or self.w3.eth.gas_price
         gas_used = receipt.get("gasUsed", 0)
@@ -227,6 +265,43 @@ class BlockchainService:
             mined_ms=elapsed,
             total_ms=elapsed,
         )
+
+    def find_sent_transaction(
+        self, tx: Dict[str, Any], *, lookback: int = 48
+    ) -> Optional[str]:
+        """Return the hash of a recently mined tx matching *tx*'s from/to/data.
+
+        Streamlit remounts the hidden wallet iframe on reruns. The iframe then
+        replays ``eth_sendTransaction``; MetaMask reports the replay as failed
+        (nonce already used) even though the first send already mined.
+        """
+        sender = str(tx.get("from") or "").lower()
+        to = str(tx.get("to") or "").lower()
+        data = canonical_calldata(tx.get("data", "0x"))
+        if not sender or not to or data == "0x":
+            return None
+        try:
+            latest = int(self.w3.eth.block_number)
+        except Exception:
+            return None
+        start = max(0, latest - lookback)
+        for block_num in range(latest, start - 1, -1):
+            try:
+                block = self.w3.eth.get_block(block_num, full_transactions=True)
+            except Exception:
+                continue
+            for mined in block.transactions or []:
+                try:
+                    mined_from = str(mined["from"] or "").lower()
+                    mined_to = str(mined["to"] or "").lower()
+                    mined_data = canonical_calldata(
+                        mined.get("input") or mined.get("data") or "0x"
+                    )
+                except Exception:
+                    continue
+                if mined_from == sender and mined_to == to and mined_data == data:
+                    return _tx_hash_hex(mined["hash"])
+        return None
 
     @property
     def is_connected(self) -> bool:

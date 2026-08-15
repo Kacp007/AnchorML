@@ -9,7 +9,9 @@ from components.ui import (
     format_accuracy,
     format_timestamp,
     get_bc,
+    model_picker,
     node_status,
+    open_inspect,
     page_header,
     section,
     short_hash,
@@ -45,8 +47,7 @@ col3.metric("Inference Records", inference_count)
 if model_count == 0 and inference_count == 0 and audit_count == 0:
     st.info(
         "Nothing recorded on-chain yet. Head to the **Train model** page to "
-        "train and register your first model, then the **Inference** page to "
-        "record a query."
+        "train and register your first model, then **Inspect** to verify it."
     )
 
 if model_count > 0:
@@ -66,7 +67,12 @@ if model_count > 0:
             "Active": m.is_active,
         })
     if rows:
-        st.dataframe(rows)
+        st.dataframe(rows, hide_index=True)
+        picked = model_picker(
+            bc, label="Open a model in Inspect", key="dash_inspect_pick"
+        )
+        if picked and st.button("Inspect selected model", key="dash_inspect_go"):
+            open_inspect(model_id=picked)
     else:
         st.caption("Only benchmark scratch records present. Tick the box above to show them.")
 
@@ -84,4 +90,14 @@ if inference_count > 0:
             "Output Hash": short_hash(r.output_hash, 18, 4),
             "Time": format_timestamp(r.timestamp),
         })
-    st.dataframe(rows)
+    st.dataframe(rows, hide_index=True)
+    latest = rows[0]["ID"] if rows else None
+    if latest and st.button(
+        f"Inspect latest inference (record #{latest})",
+        key="dash_inspect_inference",
+    ):
+        open_inspect(
+            model_id=rows[0]["Model"],
+            record_id=latest,
+            section="Inferences",
+        )

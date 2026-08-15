@@ -8,7 +8,7 @@ from typing import Any, Dict, Optional
 import numpy as np
 from sklearn.metrics import accuracy_score, f1_score
 
-from training.adapters.hf_common import maybe_push
+from training.adapters.hf_common import discard_trainer_checkpoints, maybe_push
 from training.base import BaseTrainer, TrainingResult
 from training.data import compute_dataset_hash, load_hf_dataset_dict, require_columns
 from training.registry import register
@@ -129,6 +129,7 @@ class HuggingFaceTrainer(BaseTrainer):
             learning_rate=learning_rate,
             eval_strategy="epoch",
             save_strategy="epoch",
+            save_total_limit=1,
             load_best_model_at_end=True,
             logging_steps=50,
             report_to="none",
@@ -161,6 +162,7 @@ class HuggingFaceTrainer(BaseTrainer):
         meta = {"label_map": label_map, "trainer_type": self.trainer_type, "num_labels": num_labels}
         self._save_metadata(out_dir / "training_meta.json", meta)
 
+        discard_trainer_checkpoints(out_dir)
         model_hash = self._hash_directory(out_dir)
 
         artifact_uri = maybe_push(

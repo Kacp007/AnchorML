@@ -9,6 +9,7 @@ from components.ui import friendly_error, get_bc, hash_field, node_status, page_
 from components.wallet import (
     AppRole,
     begin_wallet_transaction,
+    complete_wallet_receipt,
     get_auth_context,
     poll_wallet_transaction,
 )
@@ -34,7 +35,7 @@ def _finish_role_transaction() -> None:
         st.error(f"Role transaction rejected: {tx_state.error}")
     elif tx_state.status == "success":
         try:
-            bc.wait_for_transaction(tx_state.tx_hash)
+            complete_wallet_receipt(tx_state.tx_hash, key="role-change")
             pending = st.session_state.pop("pending_role_change", {})
             st.session_state["rbac_last_tx"] = {
                 "message": pending.get("message", "Role updated."),
@@ -96,6 +97,7 @@ if is_admin:
             begin_wallet_transaction(
                 "role-change",
                 bc.build_grant_auditor_transaction(target),
+                label=f"Grant AUDITOR_ROLE to {target[:10]}…",
             )
     with revoke_col:
         if st.button(
@@ -110,6 +112,7 @@ if is_admin:
             begin_wallet_transaction(
                 "role-change",
                 bc.build_revoke_auditor_transaction(target),
+                label=f"Revoke AUDITOR_ROLE from {target[:10]}…",
             )
 else:
     st.info("Only DEFAULT_ADMIN_ROLE can grant or revoke auditor access.")

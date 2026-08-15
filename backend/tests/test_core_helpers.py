@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from core.formatting import format_accuracy, format_timestamp
+from core.formatting import format_accuracy, format_duration_ms, format_timestamp
 from core.hashing import hash_to_bytes32, normalize_hash
 
 
@@ -46,6 +46,12 @@ class FormattingTests(unittest.TestCase):
         self.assertEqual(format_timestamp(1700000000), "2023-11-14 22:13")
         self.assertEqual(format_timestamp(0), "-")
         self.assertEqual(format_timestamp(None), "-")
+
+    def test_durations_switch_unit_at_sensible_thresholds(self):
+        self.assertEqual(format_duration_ms(12.34), "12.3 ms")
+        self.assertEqual(format_duration_ms(2500), "2.50 s")
+        self.assertEqual(format_duration_ms(120000), "2.00 min")
+        self.assertEqual(format_duration_ms(None), "n/a")
 
 
 if __name__ == "__main__":

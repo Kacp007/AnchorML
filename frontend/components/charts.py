@@ -139,3 +139,29 @@ def scalability_chart(results: List[Dict]) -> alt.Chart:
             title="Scalability: time and gas vs batch size", height=320
         )
     return line_time.properties(title="Scalability: time vs batch size", height=320)
+
+
+def named_bar_chart(
+    rows: List[Dict],
+    *,
+    title: str,
+    value_title: str,
+    category_key: str = "label",
+    value_key: str = "value",
+) -> alt.Chart:
+    """Simple labelled bar chart used for synthetic-vs-actual comparisons."""
+    df = pd.DataFrame(rows)
+    return (
+        alt.Chart(df, title=title)
+        .mark_bar()
+        .encode(
+            x=alt.X(f"{category_key}:N", title=""),
+            y=alt.Y(f"{value_key}:Q", title=value_title),
+            color=alt.Color(f"{category_key}:N", legend=None),
+            tooltip=[
+                alt.Tooltip(f"{category_key}:N"),
+                alt.Tooltip(f"{value_key}:Q", format=",.2f", title=value_title),
+            ],
+        )
+        .properties(height=260)
+    )

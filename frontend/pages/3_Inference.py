@@ -17,12 +17,15 @@ from components.ui import (
     format_timestamp,
     model_picker,
     node_status,
+    open_inspect,
     page_header,
     section,
     short_hash,
 )
 from components.wallet import (
     begin_wallet_transaction,
+    complete_wallet_receipt,
+    pending_wallet_operation,
     poll_wallet_transaction,
     wallet_transaction_pending,
 )
@@ -55,7 +58,11 @@ def _submit_inference_record(result, model_id: int) -> None:
         int(model_id), result.input_hash, result.output_hash
     )
     st.session_state.pop("inference_record_error", None)
-    begin_wallet_transaction("store-inference", tx)
+    begin_wallet_transaction(
+        "store-inference",
+        tx,
+        label="Store inference hashes on-chain",
+    )
 
 
 def _artifact_fingerprint(artifact_name: str) -> tuple:
@@ -211,13 +218,13 @@ if inference_tx.status == "error":
     st.session_state["inference_record_error"] = inference_tx.error
 elif inference_tx.status == "success":
     try:
-        bc.wait_for_transaction(inference_tx.tx_hash)
+        complete_wallet_receipt(inference_tx.tx_hash, key="store-inference")
         result = st.session_state.get("last_inference_result")
         if result:
             st.session_state.pop("inference_record_error", None)
             result.tx_hash = inference_tx.tx_hash
             result.record_id = bc.record_id_from_last_receipt()
-            # The Verify page pre-fills its form from the most recent record.
+            # Inspect pre-fills its inference form from the most recent record.
             st.session_state["last_inference"] = {
                 "record_id": result.record_id,
                 "question": result.question,
@@ -232,7 +239,12 @@ st.caption(
     "that answer -- the transaction contains the question and answer hashes, "
     "so it cannot be built before the model has replied."
 )
-if st.button("Send", type="primary") and query.strip():
+_pending_wallet = pending_wallet_operation()
+if st.button(
+    "Send",
+    type="primary",
+    disabled=bool(_pending_wallet),
+) and query.strip():
     if backend == "local" and not local_model_path:
         st.error("Select a trained model first.")
         st.stop()
@@ -282,9 +294,15 @@ if result:
 
     if result.record_id:
         st.info(
-            f"Saved as **Record ID {result.record_id}**. Open the **Verify** "
-            "page to confirm integrity."
+            f"Saved as **Record ID {result.record_id}**. Open **Inspect** "
+            "to confirm integrity against this model."
         )
+        if st.button("Inspect this record", key="inference_inspect"):
+            open_inspect(
+                model_id=model_id,
+                record_id=result.record_id,
+                section="Inferences",
+            )
     elif wallet_transaction_pending("store-inference"):
         st.info("Waiting for you to confirm the record in MetaMask.")
     else:

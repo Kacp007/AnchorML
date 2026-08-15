@@ -29,3 +29,15 @@ def format_timestamp(ts: Optional[int], fmt: str = "%Y-%m-%d %H:%M") -> str:
     if not ts:
         return "-"
     return datetime.fromtimestamp(int(ts), tz=timezone.utc).strftime(fmt)
+
+
+def format_duration_ms(value) -> str:
+    """Render a millisecond duration as ms, seconds, or minutes."""
+    if not isinstance(value, (int, float)):
+        return "n/a"
+    if value < 1000:
+        return f"{value:,.1f} ms"
+    seconds = value / 1000
+    if seconds < 60:
+        return f"{seconds:,.2f} s"
+    return f"{seconds / 60:,.2f} min"
