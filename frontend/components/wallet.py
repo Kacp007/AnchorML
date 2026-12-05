@@ -125,29 +125,63 @@ def _resolve_role(wallet: WalletIdentity) -> AppRole:
     return AppRole.USER
 
 
+_NETWORK_ADD_KEY = "wallet_network_add"
+
+
+def _add_chain_params() -> list[dict[str, Any]]:
+    profile = Config.PROFILE
+    params: dict[str, Any] = {
+        "chainId": hex(Config.CHAIN_ID),
+        "chainName": profile.display_name,
+        "nativeCurrency": {"name": "Test Ether", "symbol": "ETH", "decimals": 18},
+        # The public RPC from the profile, never Config.RPC_URL: that one may
+        # embed a provider API key and would be stored in the user's wallet.
+        "rpcUrls": [profile.public_rpc_url],
+    }
+    if profile.explorer_url:
+        params["blockExplorerUrls"] = [profile.explorer_url]
+    return [params]
+
+
+def _is_unknown_chain_error(result: Any) -> bool:
+    text = str(result)
+    return "4902" in text or "nrecognized chain" in text or "not been added" in text
+
+
 def _network_request(handler: WalletHandler) -> None:
-    request_key = "wallet-add-anvil"
-    params = [
-        {
-            "chainId": hex(Config.CHAIN_ID),
-            "chainName": "AI Audit Anvil",
-            "nativeCurrency": {"name": "Test Ether", "symbol": "ETH", "decimals": 18},
-            "rpcUrls": [Config.RPC_URL],
-        }
-    ]
-    status, result = handler.request(
-        "wallet_addEthereumChain",
-        params,
-        key=request_key,
-    )
+    """Switch MetaMask to the configured chain, adding it when unknown.
+
+    Public testnets such as Sepolia are built into MetaMask, so a switch is
+    enough. The local Anvil chain (and an L2 the user never added) needs
+    ``wallet_addEthereumChain``, which also switches.
+    """
+    adding = st.session_state.get(_NETWORK_ADD_KEY) or not Config.IS_PUBLIC_NETWORK
+    if adding:
+        request_key = "wallet-add-network"
+        method, params = "wallet_addEthereumChain", _add_chain_params()
+    else:
+        request_key = "wallet-switch-network"
+        method, params = "wallet_switchEthereumChain", [{"chainId": hex(Config.CHAIN_ID)}]
+
+    status, result = handler.request(method, params, key=request_key)
     if status == "pending":
-        st.info("Confirm adding/switching the Anvil network in MetaMask.")
+        st.info(f"Confirm switching to {Config.PROFILE.display_name} in MetaMask.")
     elif status == "error":
         handler.forget(request_key)
+        if not adding and _is_unknown_chain_error(result):
+            st.session_state[_NETWORK_ADD_KEY] = True
+            st.rerun()
+        st.session_state.pop(_NETWORK_ADD_KEY, None)
         st.error(f"MetaMask network request failed: {result}")
     else:
         handler.forget(request_key)
+        st.session_state.pop(_NETWORK_ADD_KEY, None)
         st.rerun()
+
+
+def network_label() -> str:
+    profile = Config.PROFILE
+    return f"{profile.display_name} · {profile.layer} · chain {Config.CHAIN_ID}"
 
 
 def _render_login(handler: WalletHandler) -> Optional[AuthContext]:
@@ -170,10 +204,10 @@ def _render_login(handler: WalletHandler) -> Optional[AuthContext]:
         _clear_auth()
         st.title("AI Audit")
         st.warning(
-            f"Switch MetaMask to the local AI Audit network (chain ID "
+            f"Switch MetaMask to {Config.PROFILE.display_name} (chain ID "
             f"{Config.CHAIN_ID}). Current chain: {handler.chain_id or 'unknown'}."
         )
-        if st.button("Add / switch to AI Audit Anvil", type="primary"):
+        if st.button(f"Switch to {Config.PROFILE.display_name}", type="primary"):
             st.session_state["wallet_network_pending"] = True
             st.rerun()
         if st.session_state.get("wallet_network_pending"):
@@ -265,7 +299,7 @@ def render_wallet_sidebar(context: AuthContext) -> None:
         st.markdown("### Wallet")
         st.caption(f"`{context.address}`")
         st.success(context.role.value.upper())
-        st.caption(f"Network: AI Audit Anvil ({Config.CHAIN_ID})")
+        st.caption(f"Network: {network_label()}")
         pending = pending_wallet_operation()
         if pending:
             st.warning(f"MetaMask: {pending['label']}")

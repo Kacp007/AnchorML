@@ -58,7 +58,7 @@ hash_field("Transaction sender (msg.sender)", context.address)
 last_tx = st.session_state.get("rbac_last_tx")
 if last_tx:
     st.success(last_tx["message"])
-    hash_field("Transaction hash", last_tx["tx_hash"])
+    hash_field("Transaction hash", last_tx["tx_hash"], tx=True)
 
 st.divider()
 st.subheader("Manage AUDITOR_ROLE")

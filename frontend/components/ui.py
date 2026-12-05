@@ -268,12 +268,24 @@ def friendly_error(e: Exception) -> str:
             "not exist. Check the Dashboard for valid IDs."
         )
     if "Connection refused" in msg or "Failed to establish" in msg:
-        return (
-            "Cannot reach the blockchain node. Start it with "
-            "`docker compose up -d anvil` and deploy the contracts "
-            "(`npx hardhat run scripts/deploy.js --network localhost`)."
-        )
+        return f"Cannot reach the blockchain node. {node_start_hint()}"
     return msg
+
+
+def node_start_hint() -> str:
+    """How to bring up / reach the node for the active network."""
+    from core.config import Config
+
+    if Config.IS_PUBLIC_NETWORK:
+        return (
+            f"Check `{Config.PROFILE.rpc_env}` in .env and that the contracts "
+            f"are deployed (`npx hardhat run scripts/deploy.js --network "
+            f"{Config.NETWORK}`)."
+        )
+    return (
+        "Start it with `docker compose up -d anvil` and deploy the contracts "
+        "(`npx hardhat run scripts/deploy.js --network localhost`)."
+    )
 
 
 def short_hash(value: str, head: int = 10, tail: int = 6) -> str:
@@ -285,10 +297,31 @@ def short_hash(value: str, head: int = 10, tail: int = 6) -> str:
     return f"{value[:head]}…{value[-tail:]}"
 
 
-def hash_field(label: str, value: str) -> None:
-    """Show a labelled, copyable hash/value (st.code has a built-in copy button)."""
+def explorer_tx_url(tx_hash: Optional[str]) -> Optional[str]:
+    """Block-explorer URL for *tx_hash* on the active network, if it has one."""
+    from core.config import Config
+
+    return Config.PROFILE.explorer_tx_url(tx_hash or "")
+
+
+def explorer_link_md(tx_hash: Optional[str]) -> str:
+    """Markdown link to the explorer, or an empty string on the local chain."""
+    url = explorer_tx_url(tx_hash)
+    return f"[view on explorer]({url})" if url else ""
+
+
+def hash_field(label: str, value: str, *, tx: bool = False) -> None:
+    """Show a labelled, copyable hash/value (st.code has a built-in copy button).
+
+    With ``tx=True`` the value is a transaction hash and gets an explorer link
+    on public networks.
+    """
     st.caption(label)
     st.code(value or "—", language=None)
+    if tx and value:
+        link = explorer_link_md(value)
+        if link:
+            st.markdown(link)
 
 
 def _format_param_value(value: Any) -> str:
@@ -353,10 +386,12 @@ def sidebar_status() -> None:
 
         if not connected or bc is None:
             st.error("Disconnected")
-            st.caption("Start the node: `docker compose up -d anvil`")
+            st.caption(node_start_hint())
             return
 
-        st.success("Connected")
+        from core.config import Config
+
+        st.success(f"Connected · {Config.PROFILE.display_name}")
         st.caption(f"Account `{short_hash(bc.address, 8, 6)}`")
         try:
             counts = (
@@ -382,8 +417,5 @@ def node_status(bc) -> bool:
     except Exception:
         connected = False
     if not connected:
-        st.error(
-            "Cannot connect to the blockchain node. Is it running? "
-            "Start it with `docker compose up -d anvil`."
-        )
+        st.error(f"Cannot connect to the blockchain node. {node_start_hint()}")
     return connected

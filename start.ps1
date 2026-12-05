@@ -1,12 +1,17 @@
 # ============================================================
 #  AI Audit System - full startup script
 #  Usage:  .\start.ps1
+#          .\start.ps1 -Network sepolia
 #  Flags:  -SkipTests   skip contract tests
 #          -SkipDeploy  skip deployment (use existing addresses)
+#          -Network     localhost (default, Anvil in Docker), sepolia or
+#                       baseSepolia (public testnets; see docs/TESTNET.md)
 # ============================================================
 param(
     [switch]$SkipTests,
-    [switch]$SkipDeploy
+    [switch]$SkipDeploy,
+    [ValidateSet("localhost", "sepolia", "baseSepolia")]
+    [string]$Network = "localhost"
 )
 
 $ErrorActionPreference = "Stop"
@@ -62,9 +67,14 @@ if (-not $SkipTests) {
     Write-Host "    [SKIP] Tests skipped (-SkipTests)" -ForegroundColor Yellow
 }
 
+$IsLocal = $Network -eq "localhost"
+# The Python backend and frontend pick the chain from this variable.
+$env:AI_AUDIT_NETWORK = $Network
+
 # --- 3. start persistent Anvil node (Docker) ---------------------------------
 # Anvil persists chain state to a Docker volume (--state), so registered models
 # and inference records survive restarts. (Hardhat's node is in-memory only.)
+if ($IsLocal) {
 Write-Step "Starting persistent Anvil node via Docker (port 8545)"
 
 # Always run `up -d` so a changed docker-compose.yml recreates the container.
@@ -82,20 +92,27 @@ if (-not $nodeReady) {
     Write-Fail "Anvil did not respond to JSON-RPC within 60 s (check: docker logs ai-audit-anvil)"
 }
 Write-OK "Node is up and accepting RPC (container ai-audit-anvil)"
+} else {
+    Write-Step "Using public network '$Network' (no local node)"
+    Write-Host "    RPC URL and TESTNET_PRIVATE_KEY come from .env or the Hardhat keystore." -ForegroundColor DarkGray
+}
 
 # --- 4. deploy ---------------------------------------------------------------
 if (-not $SkipDeploy) {
-    Write-Step "Deploying contracts to localhost"
+    Write-Step "Deploying contracts to $Network"
     # Hardhat may emit warnings to stderr; relax error handling and use exit code.
     $prevEAP = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
-    npx hardhat run scripts/deploy.js --network localhost 2>&1 | ForEach-Object { Write-Host "    $_" }
+    npx hardhat run scripts/deploy.js --network $Network 2>&1 | ForEach-Object { Write-Host "    $_" }
     $deployExit = $LASTEXITCODE
     $ErrorActionPreference = $prevEAP
     if ($deployExit -ne 0) { Write-Fail "Deployment failed (exit $deployExit)" }
 
-    $addrFile = Join-Path $Root "deployed_addresses.json"
-    if (Test-Path $addrFile) {
+    # The backend reads deployments/<network>.json directly; .env only mirrors
+    # the local deployment for older tooling.
+    $addrFile = Join-Path $Root "deployments\localhost.json"
+    if (-not (Test-Path $addrFile)) { $addrFile = Join-Path $Root "deployed_addresses.json" }
+    if ($IsLocal -and (Test-Path $addrFile)) {
         $addrs = Get-Content $addrFile | ConvertFrom-Json
         $envFile = Join-Path $Root ".env"
         $envContent = Get-Content $envFile -Raw
@@ -117,7 +134,7 @@ if (-not $SkipDeploy) {
 }
 
 # --- 5. launch streamlit -----------------------------------------------------
-Write-Step "Launching Streamlit app"
+Write-Step "Launching Streamlit app (network: $Network)"
 Write-Host "    Press Ctrl+C to stop." -ForegroundColor DarkGray
 streamlit run (Join-Path $Root "frontend\app.py")
 

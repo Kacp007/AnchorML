@@ -85,6 +85,32 @@ class TxReceiptInfo:
 
 
 @dataclass
+class SubmittedTx:
+    """A signed transaction that has been handed to the node.
+
+    ``*_perf`` values come from ``time.perf_counter`` (durations); the
+    ``*_unix`` value is wall-clock time, comparable with block timestamps.
+    """
+
+    tx_hash: str
+    nonce: int
+    gas_limit: int
+    tx_type: int
+    started_perf: float
+    signed_perf: float
+    submitted_perf: float
+    submitted_unix: float
+
+    @property
+    def sign_ms(self) -> float:
+        return (self.signed_perf - self.started_perf) * 1000
+
+    @property
+    def submit_ms(self) -> float:
+        return (self.submitted_perf - self.signed_perf) * 1000
+
+
+@dataclass
 class ModelRecord:
     model_id: int
     model_name: str
@@ -127,7 +153,10 @@ class InferenceRecord:
 
 
 class BlockchainService:
-    """Talks to the three deployed contracts over JSON-RPC."""
+    """Talks to the deployed contracts over JSON-RPC."""
+
+    # Public RPC providers cap eth_getLogs ranges; stay well below the caps.
+    LOG_CHUNK_BLOCKS = 500
 
     def __init__(
         self,
@@ -138,7 +167,12 @@ class BlockchainService:
         if private_key and wallet:
             raise ValueError("Pass either private_key or wallet, not both")
 
-        self.w3 = Web3(Web3.HTTPProvider(rpc_url or Config.RPC_URL))
+        self.w3 = Web3(
+            Web3.HTTPProvider(
+                rpc_url or Config.RPC_URL,
+                request_kwargs={"timeout": Config.RPC_REQUEST_TIMEOUT},
+            )
+        )
         self.wallet = wallet
         self._last_receipt = None
         self._role_ids: Dict[str, bytes] = {}
@@ -149,6 +183,7 @@ class BlockchainService:
             self.address = Web3.to_checksum_address(wallet.address)
         else:
             self._private_key = private_key or Config.PRIVATE_KEY
+            Config.validate_signing_key(self._private_key)
             if not self._private_key:
                 raise ValueError("A signing key or wallet identity is required")
             self.address = self.w3.eth.account.from_key(self._private_key).address
@@ -187,6 +222,32 @@ class BlockchainService:
         with open(artifact_path) as f:
             return json.load(f)["abi"]
 
+    def fee_fields(self) -> Dict[str, int]:
+        """EIP-1559 fee fields when the chain has a base fee, else legacy."""
+        try:
+            base_fee = self.w3.eth.get_block("latest").get("baseFeePerGas")
+        except Exception:
+            base_fee = None
+        if base_fee is None:
+            return {"gasPrice": int(self.w3.eth.gas_price)}
+        try:
+            tip = int(self.w3.eth.max_priority_fee)
+        except Exception:
+            tip = 1_000_000_000  # 1 gwei
+        # 2x base fee survives several consecutive full blocks.
+        return {
+            "maxPriorityFeePerGas": tip,
+            "maxFeePerGas": int(base_fee) * 2 + tip,
+        }
+
+    def estimate_gas_limit(self, fn, sender: str) -> int:
+        try:
+            estimate = fn.estimate_gas({"from": sender})
+        except Exception as exc:
+            logger.debug("Gas estimation failed (%s); using 3M fallback", exc)
+            return 3_000_000
+        return int(estimate * Config.GAS_LIMIT_MULTIPLIER)
+
     def build_transaction(
         self, fn, from_address: Optional[str] = None
     ) -> Dict[str, Any]:
@@ -196,84 +257,116 @@ class BlockchainService:
             {
                 "from": sender,
                 "nonce": self.w3.eth.get_transaction_count(sender, "pending"),
-                "gas": 3_000_000,
-                "gasPrice": self.w3.eth.gas_price,
+                "gas": self.estimate_gas_limit(fn, sender),
                 "chainId": self.w3.eth.chain_id,
+                **self.fee_fields(),
             }
         )
 
-    def _send_tx(self, fn) -> TxReceiptInfo:
-        """Build, sign and send a contract call; capture gas + timing."""
+    def sign_and_submit(self, fn) -> SubmittedTx:
+        """Build, sign and broadcast a contract call without waiting for it."""
         if not self._private_key:
             raise RuntimeError(
                 "This wallet is externally managed. Build the transaction and "
                 "ask its provider (for example MetaMask) to sign it."
             )
-
         t0 = time.perf_counter()
         tx = self.build_transaction(fn)
         signed = self.w3.eth.account.sign_transaction(tx, self._private_key)
         t_signed = time.perf_counter()
-
         tx_hash = self.w3.eth.send_raw_transaction(signed.raw_transaction)
         t_submitted = time.perf_counter()
+        submitted_unix = time.time()
+        return SubmittedTx(
+            tx_hash=_tx_hash_hex(tx_hash),
+            nonce=int(tx["nonce"]),
+            gas_limit=int(tx["gas"]),
+            tx_type=2 if "maxFeePerGas" in tx else 0,
+            started_perf=t0,
+            signed_perf=t_signed,
+            submitted_perf=t_submitted,
+            submitted_unix=submitted_unix,
+        )
 
-        receipt = self.w3.eth.wait_for_transaction_receipt(tx_hash)
-        t_mined = time.perf_counter()
-
+    def _receipt_info(self, receipt, tx_hash: str, **timings) -> TxReceiptInfo:
         effective_gas_price = receipt.get("effectiveGasPrice") or self.w3.eth.gas_price
         gas_used = receipt.get("gasUsed", 0)
-        info = TxReceiptInfo(
-            tx_hash=tx_hash.hex(),
-            block_number=receipt.blockNumber,
-            gas_used=gas_used,
-            effective_gas_price=effective_gas_price,
-            tx_cost_wei=gas_used * effective_gas_price,
-            sign_ms=(t_signed - t0) * 1000,
-            submit_ms=(t_submitted - t_signed) * 1000,
-            mined_ms=(t_mined - t_submitted) * 1000,
-            total_ms=(t_mined - t0) * 1000,
-        )
-        logger.info(
-            "TX %s mined in block %s (gas=%s)",
-            info.tx_hash, info.block_number, info.gas_used,
-        )
-        self._last_receipt = receipt
-        return info
-
-    def wait_for_transaction(
-        self, tx_hash: str, timeout: int = 120
-    ) -> TxReceiptInfo:
-        """Wait for a browser-submitted transaction and retain its receipt."""
-        tx_hash = _tx_hash_hex(tx_hash)
-        t0 = time.perf_counter()
-        receipt = self.w3.eth.wait_for_transaction_receipt(tx_hash, timeout=timeout)
-        elapsed = (time.perf_counter() - t0) * 1000
-        if not receipt_succeeded(receipt):
-            raise RuntimeError(f"Transaction reverted: {tx_hash}")
-        effective_gas_price = receipt.get("effectiveGasPrice") or self.w3.eth.gas_price
-        gas_used = receipt.get("gasUsed", 0)
-        self._last_receipt = receipt
         return TxReceiptInfo(
             tx_hash=tx_hash,
             block_number=receipt.blockNumber,
             gas_used=gas_used,
             effective_gas_price=effective_gas_price,
             tx_cost_wei=gas_used * effective_gas_price,
-            sign_ms=0,
-            submit_ms=0,
-            mined_ms=elapsed,
-            total_ms=elapsed,
+            **timings,
         )
 
+    def _send_tx(self, fn) -> TxReceiptInfo:
+        """Build, sign and send a contract call; capture gas + timing."""
+        sent = self.sign_and_submit(fn)
+        receipt = self.w3.eth.wait_for_transaction_receipt(
+            sent.tx_hash, timeout=Config.TX_RECEIPT_TIMEOUT
+        )
+        t_mined = time.perf_counter()
+        self._last_receipt = receipt
+        if not receipt_succeeded(receipt):
+            raise RuntimeError(f"Transaction reverted: {sent.tx_hash}")
+
+        info = self._receipt_info(
+            receipt,
+            sent.tx_hash,
+            sign_ms=sent.sign_ms,
+            submit_ms=sent.submit_ms,
+            mined_ms=(t_mined - sent.submitted_perf) * 1000,
+            total_ms=(t_mined - sent.started_perf) * 1000,
+        )
+        logger.info(
+            "TX %s mined in block %s (gas=%s)",
+            info.tx_hash, info.block_number, info.gas_used,
+        )
+        return info
+
+    def wait_for_transaction(
+        self, tx_hash: str, timeout: Optional[int] = None
+    ) -> TxReceiptInfo:
+        """Wait for a browser-submitted transaction and retain its receipt."""
+        tx_hash = _tx_hash_hex(tx_hash)
+        t0 = time.perf_counter()
+        receipt = self.w3.eth.wait_for_transaction_receipt(
+            tx_hash, timeout=timeout or Config.TX_RECEIPT_TIMEOUT
+        )
+        elapsed = (time.perf_counter() - t0) * 1000
+        if not receipt_succeeded(receipt):
+            raise RuntimeError(f"Transaction reverted: {tx_hash}")
+        self._last_receipt = receipt
+        return self._receipt_info(
+            receipt, tx_hash, sign_ms=0, submit_ms=0,
+            mined_ms=elapsed, total_ms=elapsed,
+        )
+
+    def _contract_addresses(self) -> List[str]:
+        return [
+            c.address
+            for c in (self.access, self.registry, self.audit, self.inference)
+            if c is not None
+        ]
+
+    def recent_block_window(self, seconds: float) -> int:
+        """Number of blocks covering roughly *seconds* on this chain."""
+        block_time = max(float(Config.PROFILE.nominal_block_time_s), 0.1)
+        return max(16, int(seconds / block_time))
+
     def find_sent_transaction(
-        self, tx: Dict[str, Any], *, lookback: int = 48
+        self, tx: Dict[str, Any], *, lookback: Optional[int] = None
     ) -> Optional[str]:
         """Return the hash of a recently mined tx matching *tx*'s from/to/data.
 
         Streamlit remounts the hidden wallet iframe on reruns. The iframe then
         replays ``eth_sendTransaction``; MetaMask reports the replay as failed
         (nonce already used) even though the first send already mined.
+
+        Every write to our contracts emits an event, so only transactions that
+        logged from one of them are inspected. That keeps the search cheap on a
+        public chain with full blocks.
         """
         sender = str(tx.get("from") or "").lower()
         to = str(tx.get("to") or "").lower()
@@ -284,23 +377,34 @@ class BlockchainService:
             latest = int(self.w3.eth.block_number)
         except Exception:
             return None
-        start = max(0, latest - lookback)
-        for block_num in range(latest, start - 1, -1):
+        if lookback is None:
+            lookback = self.recent_block_window(Config.PROFILE.recovery_lookback_s)
+        start = max(0, latest - lookback, Config.DEPLOY_BLOCK)
+        try:
+            logs = self.w3.eth.get_logs({
+                "fromBlock": start,
+                "toBlock": latest,
+                "address": [Web3.to_checksum_address(to)],
+            })
+        except Exception:
+            return None
+        seen = set()
+        for log in reversed(list(logs)):
+            tx_hash = _tx_hash_hex(log["transactionHash"])
+            if tx_hash in seen:
+                continue
+            seen.add(tx_hash)
             try:
-                block = self.w3.eth.get_block(block_num, full_transactions=True)
+                mined = self.w3.eth.get_transaction(tx_hash)
+                mined_from = str(mined["from"] or "").lower()
+                mined_to = str(mined["to"] or "").lower()
+                mined_data = canonical_calldata(
+                    mined.get("input") or mined.get("data") or "0x"
+                )
             except Exception:
                 continue
-            for mined in block.transactions or []:
-                try:
-                    mined_from = str(mined["from"] or "").lower()
-                    mined_to = str(mined["to"] or "").lower()
-                    mined_data = canonical_calldata(
-                        mined.get("input") or mined.get("data") or "0x"
-                    )
-                except Exception:
-                    continue
-                if mined_from == sender and mined_to == to and mined_data == data:
-                    return _tx_hash_hex(mined["hash"])
+            if mined_from == sender and mined_to == to and mined_data == data:
+                return tx_hash
         return None
 
     @property
@@ -654,28 +758,34 @@ class BlockchainService:
             decoders.append(("audit", self.audit.events.AuditRecorded, self._describe_audit))
 
         out: Dict[int, List[Dict[str, Any]]] = {}
-        for block_num in range(max(from_block, 0), to_block + 1):
-            try:
-                block = self.w3.eth.get_block(block_num, full_transactions=False)
-            except Exception:
-                continue
-            for tx_hash in block.transactions:
+        start = max(from_block, 0)
+        entries = []
+        for kind, event, describe in decoders:
+            for chunk_from in range(start, to_block + 1, self.LOG_CHUNK_BLOCKS):
+                chunk_to = min(chunk_from + self.LOG_CHUNK_BLOCKS - 1, to_block)
                 try:
-                    receipt = self.w3.eth.get_transaction_receipt(tx_hash)
-                except Exception:
+                    logs = event().get_logs(from_block=chunk_from, to_block=chunk_to)
+                except Exception as exc:
+                    logger.debug("get_logs %s-%s failed: %s", chunk_from, chunk_to, exc)
                     continue
-                for kind, event, describe in decoders:
-                    try:
-                        logs = event().process_receipt(receipt, errors=DISCARD)
-                    except Exception:
-                        logs = []
-                    for log in logs:
-                        out.setdefault(block_num, []).append({
+                for log in logs:
+                    entries.append((
+                        int(log["blockNumber"]),
+                        int(log.get("transactionIndex", 0) or 0),
+                        int(log.get("logIndex", 0) or 0),
+                        {
                             "kind": kind,
                             "label": describe(log["args"]),
-                            "tx_hash": tx_hash.hex() if hasattr(tx_hash, "hex") else str(tx_hash),
-                            "args": {k: self._jsonable(v) for k, v in dict(log["args"]).items()},
-                        })
+                            "tx_hash": _tx_hash_hex(log["transactionHash"]),
+                            "args": {
+                                k: self._jsonable(v)
+                                for k, v in dict(log["args"]).items()
+                            },
+                        },
+                    ))
+        entries.sort(key=lambda e: (e[0], e[1], e[2]))
+        for block_num, _, _, descriptor in entries:
+            out.setdefault(block_num, []).append(descriptor)
         return out
 
     @staticmethod

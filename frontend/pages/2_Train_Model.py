@@ -12,6 +12,7 @@ from training.benchmark import update_registration_telemetry
 from training.params_store import attach_registration
 from components.ui import (
     dataset_columns,
+    explorer_link_md,
     friendly_error,
     get_bc,
     has_gpu,
@@ -576,7 +577,7 @@ if run:
             gas = reg.gas.get("gas_used") if reg.gas else "n/a"
             st.success(
                 f"Registered on-chain. Model ID: {reg.model_id} | "
-                f"TX: `{reg.tx_hash}` | gas: {gas}"
+                f"TX: `{reg.tx_hash}` | gas: {gas} {explorer_link_md(reg.tx_hash)}"
             )
             if st.button("Inspect this model", key="train_inspect_model"):
                 open_inspect(model_id=reg.model_id, query_hash=result.model_hash)

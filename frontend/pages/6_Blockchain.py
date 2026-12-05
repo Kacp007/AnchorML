@@ -4,8 +4,11 @@ import bootstrap  # noqa: F401  -- sets sys.path (backend + frontend)
 
 import streamlit as st
 
+from core.config import Config
+
 from components.ui import (
     copyable_fields,
+    explorer_link_md,
     format_timestamp,
     friendly_error,
     get_bc,
@@ -17,7 +20,8 @@ from components.ui import (
 
 page_header(
     "Blockchain explorer",
-    "A live, scrollable view of the local chain. Each card is a block linked "
+    f"A live, scrollable view of {Config.PROFILE.display_name} "
+    f"({Config.PROFILE.layer}, chain {Config.CHAIN_ID}). Each card is a block linked "
     "to its parent by hash; blocks that contain audit transactions are "
     "annotated with the model / inference / audit records they wrote.",
 )
@@ -43,7 +47,9 @@ with col1:
         window = n_blocks
         st.caption(f"Showing all {n_blocks} block(s) on the chain.")
     else:
-        slider_max = min(n_blocks, 200)
+        # Events come from eth_getLogs, so a public chain can afford a wide
+        # window; only blocks with records are fetched there by default.
+        slider_max = min(n_blocks, 5000 if Config.IS_PUBLIC_NETWORK else 200)
         window = st.slider(
             "Blocks to display (most recent)",
             min_value=5,
@@ -52,7 +58,9 @@ with col1:
             step=5,
         )
 with col2:
-    only_records = st.checkbox("Only blocks with records", value=False)
+    only_records = st.checkbox(
+        "Only blocks with records", value=Config.IS_PUBLIC_NETWORK
+    )
 
 _KIND_ICON = {"model": "🧠 MODEL", "inference": "💬 INFERENCE", "audit": "🛡 AUDIT"}
 
@@ -133,6 +141,9 @@ for block_num in range(latest, from_block - 1, -1):
                     if st.button("Inspect audited model", key=inspect_key):
                         open_inspect(model_id=int(args["modelId"]))
                 with st.expander("Details", expanded=False):
+                    link = explorer_link_md(rec["tx_hash"])
+                    if link:
+                        st.markdown(link)
                     copyable_fields({"tx": rec["tx_hash"], **args})
 
     if block_num > from_block:

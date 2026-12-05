@@ -289,7 +289,7 @@ if result:
         hash_field("Input hash (SHA-256)", result.input_hash)
         hash_field("Output hash (SHA-256)", result.output_hash)
     with col2:
-        hash_field("TX hash", result.tx_hash or "")
+        hash_field("TX hash", result.tx_hash or "", tx=True)
         hash_field("Record ID", str(result.record_id or ""))
 
     if result.record_id:
