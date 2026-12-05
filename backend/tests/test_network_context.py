@@ -285,3 +285,33 @@ class RedactionTests(ContextTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ImportTimeTests(unittest.TestCase):
+    """Importing the config never pins a process to a bad shell setting."""
+
+    def _run(self, code: str, network: str) -> "subprocess.CompletedProcess":
+        import os
+        import subprocess
+
+        env = {**os.environ, "AI_AUDIT_NETWORK": network}
+        return subprocess.run(
+            [sys.executable, "-c", code],
+            cwd=str(Path(__file__).resolve().parents[1]),
+            env=env, capture_output=True, text=True, timeout=60,
+        )
+
+    def test_an_unknown_shell_network_does_not_break_an_explicit_flag(self):
+        done = self._run(
+            "from core.config import activate_network; "
+            "print(activate_network('localhost').network)",
+            "sepoila",
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.strip(), "localhost")
+
+    def test_an_unknown_shell_network_still_fails_loudly_without_a_flag(self):
+        done = self._run("from core.config import activate_network; activate_network()",
+                         "sepoila")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("sepoila", done.stderr)

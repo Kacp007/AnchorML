@@ -140,7 +140,7 @@ SUMMARY_COLUMNS = (
     ["run_id", "op", "metric", "unit", "n", "mean", "sd", "mean_pm_sd",
      "median", "p95", "min", "max", "safe_source"]
     + list(NETWORK_COLUMNS)
-    + ["iterations", "warmup", "started_at", "finished_at", "aborted"]
+    + ["iterations", "warmup", "started_at", "finished_at", "incomplete"]
 )
 
 
@@ -419,11 +419,15 @@ class RunResult:
     matrix_path: Optional[Path] = None
     started_at: str = ""
     finished_at: str = ""
-    # Fatal stop (any exception, interrupt): partial results, not appended to
-    # the cumulative matrix.
+    # Fatal stop (any exception, interrupt): partial results.
     aborted: Optional[str] = None
-    # Non-fatal problem (some tx never reached finality in time).
-    warning: Optional[str] = None
+    # Every tx was measured, but some never reached finality in time.
+    finality_timeout: Optional[str] = None
+
+    @property
+    def incomplete(self) -> Optional[str]:
+        """Why the run is partial; partial runs never reach the cumulative CSV."""
+        return self.aborted or self.finality_timeout
 
 
 class TxMatrix:
@@ -484,14 +488,12 @@ class TxMatrix:
         """Chain id, role and balance checks plus a cost estimate."""
         chain_id = int(self.w3.eth.chain_id)
         if chain_id != self.profile.chain_id:
-            message = (
+            # The deployment would be on another chain (deploy.js refuses
+            # the same mismatch), so nothing could be measured.
+            raise RuntimeError(
                 f"RPC reports chain {chain_id}, profile {self.profile.key!r} "
                 f"expects {self.profile.chain_id}. Check the RPC URL."
             )
-            if self.profile.is_public:
-                raise RuntimeError(message)
-            # Dev nodes differ (Anvil 1337, `hardhat node` 31337).
-            self.log(f"Warning: {message}")
         if not self.bc.has_auditor_role():
             raise RuntimeError(f"{self.bc.address} lacks AUDITOR_ROLE on this deployment.")
 
@@ -615,24 +617,24 @@ class TxMatrix:
     def run(self) -> RunResult:
         cfg = self.cfg
         started_at = _utc_iso()
-        network = describe_network(
-            self.w3,
-            self.profile,
-            account=self.bc.address,
-            rpc_url=self.bc.ctx.rpc_url,
-            network_nodes=cfg.network_nodes,
-            network_nodes_source=cfg.network_nodes_source,
-            block_sample=cfg.block_sample,
-        )
         measurements: List[TxMeasurement] = []
         result = RunResult(
-            run_id=self.run_id, network=network, measurements=measurements,
+            run_id=self.run_id, network={}, measurements=measurements,
             summary=[], started_at=started_at,
         )
         use_tracker = cfg.track_finality and self.profile.finality_mode is FinalityMode.TAG
-        if use_tracker:
-            self.tracker.start()
         try:
+            result.network = describe_network(
+                self.w3,
+                self.profile,
+                account=self.bc.address,
+                rpc_url=self.bc.ctx.rpc_url,
+                network_nodes=cfg.network_nodes,
+                network_nodes_source=cfg.network_nodes_source,
+                block_sample=cfg.block_sample,
+            )
+            if use_tracker:
+                self.tracker.start()
             self._measure_all(measurements)
             if use_tracker:
                 self.log(
@@ -646,12 +648,12 @@ class TxMatrix:
                     ),
                 )
                 if not done:
-                    result.warning = (
+                    result.finality_timeout = (
                         f"finality timeout: {self.tracker.pending} tx not final "
                         f"after {cfg.finality_timeout_s:.0f}s (their finality "
                         f"columns stay empty)"
                     )
-                    self.log(result.warning)
+                    self.log(result.finality_timeout)
         except KeyboardInterrupt:
             result.aborted = "interrupted by user"
         except Exception as exc:  # any failure makes the run partial
@@ -667,10 +669,10 @@ class TxMatrix:
                 self.log(f"Aborting: {result.aborted} - writing partial results.")
             result.finished_at = _utc_iso()
             result.summary = build_summary(
-                measurements, network, ops=cfg.ops, run_id=self.run_id,
+                measurements, result.network, ops=cfg.ops, run_id=self.run_id,
                 iterations=cfg.iterations, warmup=cfg.warmup,
                 started_at=started_at, finished_at=result.finished_at,
-                aborted=result.aborted,
+                incomplete=result.incomplete,
             )
             if self.results is not None:
                 write_results(result, self.results)
@@ -691,7 +693,7 @@ def build_summary(
     warmup: int,
     started_at: str,
     finished_at: str,
-    aborted: Optional[str] = None,
+    incomplete: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """One row per (operation, metric); n=0 rows when nothing was measured."""
     rows = []
@@ -713,7 +715,7 @@ def build_summary(
                 "warmup": warmup,
                 "started_at": started_at,
                 "finished_at": finished_at,
-                "aborted": aborted or "",
+                "incomplete": incomplete or "",
             }
             for col in NETWORK_COLUMNS:
                 row[col] = network.get(col, "")
@@ -745,7 +747,7 @@ def write_results(result: RunResult, results: ResultsNaming) -> RunResult:
                                 (_raw_row(m) for m in result.measurements))
     result.summary_path = write_csv(results.tx_matrix_summary(result.run_id),
                                     SUMMARY_COLUMNS, result.summary)
-    if result.summary and not result.aborted:
+    if result.summary and not result.incomplete:
         result.matrix_path = append_csv(results.tx_matrix_cumulative(), SUMMARY_COLUMNS,
                                         result.summary)
     return result

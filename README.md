@@ -193,7 +193,9 @@ w Excelu), a każda nazwa pliku zaczyna się od nazwy sieci:
   sieci (wersja klienta, peery węzła RPC, liczba węzłów sieci ze źródłem,
   średni czas bloku, opóźnienie `finalized`, warstwa, semantyka finalności);
 - `<sieć>_tx_matrix.csv`: podsumowania wszystkich kompletnych przebiegów na
-  tej sieci (przerwane przebiegi nie są dopisywane);
+  tej sieci. Przebiegi niekompletne (przerwane błędem albo z transakcjami,
+  które nie osiągnęły `finalized` w limicie czasu) nie są dopisywane; ich
+  podsumowanie ma powód w kolumnie `incomplete`;
 - `<sieć>_training_matrix_<run>.csv` i `<sieć>_training_matrix.csv`: wyniki
   matrycy treningowej z jednego przebiegu i zbiorczo (tylko udane wiersze).
 

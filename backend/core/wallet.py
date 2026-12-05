@@ -50,7 +50,7 @@ def resolve_wallet_transaction(
     A transaction counts as confirmed only when the wallet returned its hash,
     or -- after an error, which is how MetaMask reports Streamlit's iframe
     replaying an already-sent request -- when a matching transaction was mined
-    at or after *prompt_block*, the block recorded when the prompt opened.
+    strictly after *prompt_block*, the latest block when the prompt opened.
     While the request is pending nothing is searched: an identical earlier
     transaction must never stand in for one the user has not signed yet.
     """

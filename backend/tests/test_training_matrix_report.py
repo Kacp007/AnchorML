@@ -49,7 +49,7 @@ class TrainingMatrixReportTests(unittest.TestCase):
         self.assertEqual(len(read_csv(ctx.results.training_matrix_run("r1"))), 3)
         cumulative = read_csv(ctx.results.training_matrix_cumulative())
         self.assertEqual([r["status"] for r in cumulative], ["ok"])
-        self.assertEqual(cumulative[0]["params"], '{"C": 1.0}')
+        self.assertEqual(cumulative[0]["params"], '{"C":1.0}')  # canonical_json
 
     def test_nothing_trained_leaves_the_cumulative_csv_alone(self):
         ctx = self.ctx("sepolia")

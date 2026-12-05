@@ -128,4 +128,19 @@ def install_log_redaction(logger: Optional[logging.Logger] = None) -> None:
             handler.setFormatter(RedactingFormatter(handler.formatter))
 
 
-Config.activate(resolve_context())
+
+def _activate_default() -> None:
+    """Best-effort context at import, so library code and tests have one.
+
+    Entry points call :func:`activate_network` themselves, so an unknown
+    network in the shell must not break an explicit ``--network`` flag: it
+    fails there, loudly, when no flag overrides it.
+    """
+    try:
+        Config.activate(resolve_context())
+    except ValueError as exc:
+        logging.getLogger(__name__).debug("default network unusable (%s); using localhost", exc)
+        Config.activate(resolve_context("localhost"))
+
+
+_activate_default()

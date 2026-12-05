@@ -4,16 +4,18 @@
 #          .\start.ps1 -Network sepolia
 #  Flags:  -SkipTests   skip contract tests
 #          -SkipDeploy  skip deployment (use existing addresses)
-#          -Network     a key of networks.json: localhost (default, Anvil
-#                       in Docker), sepolia or baseSepolia (public testnets;
-#                       see docs/TESTNET.md)
+#          -Network     a key of networks.json: localhost (Anvil in Docker),
+#                       sepolia or baseSepolia (public testnets; see
+#                       docs/TESTNET.md). Omitted: AI_AUDIT_NETWORK from the
+#                       environment, else from .env, else localhost (the same
+#                       precedence as the Python entry points).
 #  The network applies to this run only: the shell's AI_AUDIT_NETWORK is
 #  restored on exit.
 # ============================================================
 param(
     [switch]$SkipTests,
     [switch]$SkipDeploy,
-    [string]$Network = "localhost"
+    [string]$Network = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -21,6 +23,13 @@ $Root = $PSScriptRoot
 
 # networks.json is the single network definition (shared with Hardhat and the
 # Python backend), so the accepted names come from it rather than a fixed list.
+if (-not $Network) { $Network = $env:AI_AUDIT_NETWORK }
+$EnvFile = Join-Path $Root ".env"
+if (-not $Network -and (Test-Path $EnvFile)) {
+    $line = Select-String -Path $EnvFile -Pattern '^\s*AI_AUDIT_NETWORK\s*=\s*(.*?)\s*$' | Select-Object -Last 1
+    if ($line) { $Network = $line.Matches[0].Groups[1].Value.Trim('"', "'") }
+}
+if (-not $Network) { $Network = "localhost" }
 $NetworkDefs = (Get-Content (Join-Path $Root "networks.json") -Raw | ConvertFrom-Json).networks
 $NetworkDef = $NetworkDefs.$Network
 if ($null -eq $NetworkDef) {

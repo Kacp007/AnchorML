@@ -8,12 +8,12 @@ and failed rows no data.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 from core.context import NetworkContext, ResultsNaming
 from core.csvio import append_csv, write_csv
+from core.hashing import canonical_json
 
 COLUMNS = [
     "run_id", "network", "chain_id", "id", "group", "backend", "max_samples",
@@ -30,7 +30,7 @@ def csv_row(run_id: str, ctx: NetworkContext, record: Dict[str, Any], finished_a
         run_id=run_id,
         network=ctx.network,
         chain_id=ctx.profile.chain_id,
-        params=json.dumps(record.get("params") or {}, sort_keys=True),
+        params=canonical_json(record.get("params") or {}),
         finished_at=finished_at,
     )
     return {k: ("" if v is None else v) for k, v in row.items()}

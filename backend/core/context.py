@@ -406,13 +406,13 @@ def resolve_context(
     settings = {k: v for k, v in settings.items() if v != ""}
 
     profile = get_profile(network or settings.get("AI_AUDIT_NETWORK"))
+    # Each profile names its own variable (RPC_URL is the local node's), so a
+    # public chain never picks up the local URL.
+    rpc_url = settings.get(profile.rpc_env) or profile.default_rpc_url
     if profile.is_public:
-        # RPC_URL points at the local node; never reuse it for a public chain.
-        rpc_url = settings.get(profile.rpc_env) or profile.default_rpc_url
         # No fallback: a missing key is reported when a signer is built.
         signing_key = settings.get("TESTNET_PRIVATE_KEY", "")
     else:
-        rpc_url = settings.get(profile.rpc_env) or profile.default_rpc_url
         signing_key = settings.get("PRIVATE_KEY") or _LOCAL_OPERATOR_KEY
 
     deployment: Optional[Deployment] = None

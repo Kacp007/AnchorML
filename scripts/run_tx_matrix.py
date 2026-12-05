@@ -183,8 +183,8 @@ def main(argv=None) -> int:
     print()
     if result.aborted:
         print(f"Run aborted: {result.aborted}")
-    if result.warning:
-        print(f"Warning: {result.warning}")
+    if result.finality_timeout:
+        print(f"Incomplete: {result.finality_timeout}")
     for row in result.summary:
         if row["metric"] in ("gas_used", "inclusion_ms", "finality_ms"):
             print(
@@ -195,9 +195,9 @@ def main(argv=None) -> int:
     print(f"Summary: {result.summary_path}")
     if result.matrix_path:
         print(f"Matrix:  {result.matrix_path}")
-    elif result.aborted:
-        print("Matrix:  not updated (aborted runs are never appended)")
-    return 1 if result.aborted else 0
+    elif result.incomplete:
+        print("Matrix:  not updated (incomplete runs are never appended)")
+    return 1 if result.incomplete else 0
 
 
 if __name__ == "__main__":

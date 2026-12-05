@@ -189,7 +189,7 @@ st.caption(
     "Running benchmarks sends real transactions, writing throwaway "
     "`benchmark`-type models and inference records to the local chain. To "
     "avoid a MetaMask popup per iteration they are signed by the server's "
-    "operator account (Anvil #0), not by your wallet: `msg.sender` on these "
+    "operator account (`PRIVATE_KEY`, Anvil #0 by default), not by your wallet: `msg.sender` on these "
     "records is the operator. Results are saved for this network so Inspect "
     "can compare a real registration against this baseline."
 )

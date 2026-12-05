@@ -1,9 +1,13 @@
-"""Make the backend package and the frontend dir importable.
+"""Process setup for the Streamlit app: import paths and the network.
 
-Imported first by ``app.py`` and every page so the ``sys.path`` plumbing lives
-in exactly one place instead of being copy-pasted into each page.
+Imported first by ``app.py`` and every page, so this runs once per server
+process: it makes the backend and frontend importable, resolves the network
+like every other entry point (``AI_AUDIT_NETWORK`` from the environment, else
+``.env``, else localhost; an unknown name fails here, loudly), prints it, and
+redacts secrets from log output.
 """
 
+import logging
 import sys
 from pathlib import Path
 
@@ -13,3 +17,10 @@ for _p in (_FRONTEND_DIR.parent / "backend", _FRONTEND_DIR):
     _sp = str(_p)
     if _sp not in sys.path:
         sys.path.insert(0, _sp)
+
+from core.config import activate_network, install_log_redaction  # noqa: E402
+
+CONTEXT = activate_network()
+for _logger in (logging.getLogger(), logging.getLogger("streamlit")):
+    install_log_redaction(_logger)
+print(CONTEXT.describe(), flush=True)

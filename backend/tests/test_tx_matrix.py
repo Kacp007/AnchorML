@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from core.blockchain import BlockchainService
 from core.csvio import read_csv
 from core.networks import PROFILES
-from fake_chain import FakeProject, FakeProvider, fake_web3, receipt
+from fake_chain import FakeProject, FakeProvider, fake_web3, receipt, rpc_error
 from tx_matrix import (
     RAW_COLUMNS,
     SUMMARY_COLUMNS,
@@ -153,9 +153,9 @@ class SummaryAndCsvTests(unittest.TestCase):
         ms.append(_m(op="store", gas_used=50, inclusion_ms=900.0))
         return ms
 
-    def _summary(self, ms, network, run_id="r1", aborted=None):
+    def _summary(self, ms, network, run_id="r1", incomplete=None):
         return build_summary(ms, network, run_id=run_id, iterations=3, warmup=1,
-                             started_at="a", finished_at="b", aborted=aborted)
+                             started_at="a", finished_at="b", incomplete=incomplete)
 
     def test_summary_excludes_warmup_and_failed(self):
         network = {"network": "sepolia", "client_version": "Geth/v1", "layer": "L1"}
@@ -170,9 +170,9 @@ class SummaryAndCsvTests(unittest.TestCase):
         self.assertTrue([r for r in rows if r["op"] == "storeRecord"])
 
     def test_every_selected_op_gets_rows_even_when_nothing_was_measured(self):
-        rows = self._summary([], {"network": "sepolia"}, aborted="boom")
+        rows = self._summary([], {"network": "sepolia"}, incomplete="boom")
         self.assertEqual({r["op"] for r in rows}, {"registerModel", "storeRecord"})
-        self.assertTrue(all(r["n"] == 0 and r["aborted"] == "boom" for r in rows))
+        self.assertTrue(all(r["n"] == 0 and r["incomplete"] == "boom" for r in rows))
 
     def test_runs_append_to_the_network_cumulative_csv(self):
         naming = self.project.context("sepolia").results
@@ -204,13 +204,13 @@ class SummaryAndCsvTests(unittest.TestCase):
 
     def test_aborted_run_is_not_appended_but_records_why(self):
         naming = self.project.context("sepolia").results
-        rows = self._summary([], {"network": "sepolia"}, aborted="interrupted")
+        rows = self._summary([], {"network": "sepolia"}, incomplete="interrupted")
         result = write_results(RunResult(run_id="r1", network={"network": "sepolia"},
                                          measurements=[], summary=rows,
                                          aborted="interrupted"), naming)
         self.assertFalse(naming.tx_matrix_cumulative().exists())
         self.assertTrue(result.raw_path.exists())
-        self.assertEqual(read_csv(result.summary_path)[0]["aborted"], "interrupted")
+        self.assertEqual(read_csv(result.summary_path)[0]["incomplete"], "interrupted")
 
 
 class DescribeNetworkTests(unittest.TestCase):
@@ -277,13 +277,20 @@ class MatrixRunTests(unittest.TestCase):
         self.assertIn("nonce too low", result.aborted)
         self.assertFalse(self.ctx.results.tx_matrix_cumulative().exists())
         self.assertEqual(len(read_csv(result.raw_path)), 2)
-        self.assertIn("nonce too low", read_csv(result.summary_path)[0]["aborted"])
+        self.assertIn("nonce too low", read_csv(result.summary_path)[0]["incomplete"])
 
     def test_an_inclusion_timeout_keeps_the_stuck_transaction(self):
         self.provider.handlers["eth_getTransactionReceipt"] = lambda p: None
         result = self._matrix(inclusion_timeout_s=0.01).run()
         self.assertIn("ReceiptTimeout", result.aborted)
         self.assertEqual([m.status for m in result.measurements], ["timeout"])
+
+    def test_a_failing_network_description_aborts_like_any_rpc_error(self):
+        self.provider.handlers["eth_getBlockByNumber"] = lambda p: rpc_error("rate limited", code=-32005)
+        result = self._matrix().run()
+        self.assertIn("rate limited", result.aborted)
+        self.assertTrue(result.summary_path.exists())
+        self.assertFalse(self.ctx.results.tx_matrix_cumulative().exists())
 
     def test_every_registered_model_version_is_distinct(self):
         sent = []
@@ -303,6 +310,24 @@ class MatrixRunTests(unittest.TestCase):
             versions.append(abi_decode(["string", "string"], data[4:], strict=False)[1])
         self.assertEqual(len(versions), 4)
         self.assertEqual(len(set(versions)), 4, versions)
+
+    def test_a_finality_timeout_is_written_but_never_appended(self):
+        # Sepolia tracks the finalized tag; the fake chain never finalizes
+        # block 101, so the run measures everything but cannot complete.
+        self.project.deploy("sepolia", 11155111)
+        ctx = self.project.context("sepolia")
+        provider = FakeProvider(chain_id=11155111)
+        provider.handlers["eth_getTransactionReceipt"] = lambda p: receipt(p[0])
+        bc = BlockchainService(context=ctx, web3=fake_web3(provider), sleep=lambda s: None)
+        config = MatrixConfig(iterations=2, warmup=0, ops=[Operation.STORE], model_id=1,
+                              finality_timeout_s=0.01)
+        result = TxMatrix(bc, config, results=ctx.results, log=lambda line: None).run()
+        self.assertIsNone(result.aborted)
+        self.assertIn("finality timeout", result.incomplete)
+        self.assertEqual(len(read_csv(result.raw_path)), 2)
+        self.assertIn("finality timeout", read_csv(result.summary_path)[0]["incomplete"])
+        self.assertIsNone(result.matrix_path)
+        self.assertFalse(ctx.results.tx_matrix_cumulative().exists())
 
     def test_rpc_url_keys_never_reach_the_abort_reason(self):
         ctx = self.project.context("localhost", RPC_URL="http://127.0.0.1:8545/key/SECRET99")

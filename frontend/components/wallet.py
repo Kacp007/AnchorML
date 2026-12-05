@@ -476,7 +476,7 @@ def poll_wallet_transaction(key: str) -> WalletTxResult:
         result,
         tx,
         meta.get("prompt_block"),
-        lambda sent, since: get_bc().find_sent_transaction(sent, since_block=since),
+        lambda sent, after: get_bc().find_sent_transaction(sent, after_block=after),
     )
     if outcome.status == "pending":
         return WalletTxResult(status="pending")

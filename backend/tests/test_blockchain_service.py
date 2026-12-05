@@ -268,14 +268,22 @@ class FindSentTransactionTests(ServiceTestCase):
         self._mine(95, H1)
         self.provider.handlers["eth_getLogs"] = lambda params: [
             _log(95, H1)] if int(params[0]["fromBlock"], 16) <= 95 else []
-        self.assertEqual(self.bc.find_sent_transaction(self.tx, since_block=90), H1)
+        self.assertEqual(self.bc.find_sent_transaction(self.tx, after_block=90), H1)
 
     def test_never_matches_a_transaction_mined_before_the_prompt(self):
         self._mine(80, H1)  # an identical earlier inference
         self.provider.handlers["eth_getLogs"] = lambda params: [_log(80, H1)]
-        self.assertIsNone(self.bc.find_sent_transaction(self.tx, since_block=90))
+        self.assertIsNone(self.bc.find_sent_transaction(self.tx, after_block=90))
         queried = [c[1][0] for c in self.provider.calls if c[0] == "eth_getLogs"]
-        self.assertTrue(all(int(f["fromBlock"], 16) >= 90 for f in queried))
+        self.assertTrue(all(int(f["fromBlock"], 16) > 90 for f in queried))
+
+    def test_never_matches_a_transaction_in_the_block_the_prompt_opened_on(self):
+        # The prompt records the latest block, so anything already in it was
+        # mined before the prompt: on Anvil an identical earlier write sits
+        # exactly there, and a rejected repeat must not look confirmed.
+        self._mine(90, H1)
+        self.provider.handlers["eth_getLogs"] = lambda params: [_log(90, H1)]
+        self.assertIsNone(self.bc.find_sent_transaction(self.tx, after_block=90))
 
 
 if __name__ == "__main__":

@@ -125,7 +125,10 @@ if backend == "huggingface":
 elif backend == "local":
     local_models = InferenceService.list_local_models()
     if not local_models:
-        st.warning("No trained models found in `./models/`. Train one first on the Train page.")
+        st.warning(
+            f"No trained models found for {Config.PROFILE.display_name}. "
+            "Train one first on the Train page."
+        )
     else:
         local_model_path = st.selectbox(
             "Trained model",

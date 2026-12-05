@@ -62,12 +62,7 @@ def to_int(value: Any) -> Optional[int]:
 
 def canonical_calldata(value: Any) -> str:
     """Normalise contract calldata for comparison and EIP-1193 payloads."""
-    if value is None:
-        return "0x"
-    if isinstance(value, (bytes, bytearray)):
-        return "0x" + bytes(value).hex()
-    text = str(value).strip().lower()
-    return text if text.startswith("0x") else "0x" + text
+    return to_hex(value).lower() or "0x"
 
 
 def _get(obj: Any, key: str, default: Any = None) -> Any:
@@ -282,10 +277,6 @@ class ChainEvents:
 
     by_block: Dict[int, List[Dict[str, Any]]] = field(default_factory=dict)
     failed_ranges: List[Tuple[int, int]] = field(default_factory=list)
-
-    @property
-    def complete(self) -> bool:
-        return not self.failed_ranges
 
 
 # ----------------------------------------------------------------------
@@ -559,15 +550,17 @@ class BlockchainService:
         self._last_receipt = receipt
         return TxReceiptInfo.from_receipt(receipt, tx_hash, mined_ms=elapsed, total_ms=elapsed)
 
-    def find_sent_transaction(self, tx: Dict[str, Any], *, since_block: int) -> Optional[str]:
-        """Hash of a transaction matching *tx* mined at or after *since_block*.
+    def find_sent_transaction(self, tx: Dict[str, Any], *, after_block: int) -> Optional[str]:
+        """Hash of a transaction matching *tx* mined strictly after *after_block*.
 
         Streamlit remounts the hidden wallet iframe on reruns. The iframe then
         replays ``eth_sendTransaction``; MetaMask reports the replay as failed
         (nonce already used) even though the first send already mined.
 
-        Only transactions mined since the prompt opened can be the one being
-        signed, so an identical earlier transaction never stands in for it.
+        *after_block* is the latest block when the prompt opened. Anything in
+        it or before was mined before the prompt, so an identical earlier
+        transaction (on Anvil, often in exactly that block) never stands in
+        for the one being signed.
         Every write to our contracts emits an event, so only transactions that
         logged from the target contract are inspected.
         """
@@ -576,7 +569,7 @@ class BlockchainService:
         data = canonical_calldata(tx.get("data", "0x"))
         if not sender or not to or data == "0x":
             return None
-        start = max(int(since_block), self.deployment.deploy_block)
+        start = max(int(after_block) + 1, self.deployment.deploy_block)
         try:
             latest = int(self.w3.eth.block_number)
         except Exception:
