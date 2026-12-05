@@ -4,18 +4,31 @@
 #          .\start.ps1 -Network sepolia
 #  Flags:  -SkipTests   skip contract tests
 #          -SkipDeploy  skip deployment (use existing addresses)
-#          -Network     localhost (default, Anvil in Docker), sepolia or
-#                       baseSepolia (public testnets; see docs/TESTNET.md)
+#          -Network     a key of networks.json: localhost (default, Anvil
+#                       in Docker), sepolia or baseSepolia (public testnets;
+#                       see docs/TESTNET.md)
+#  The network applies to this run only: the shell's AI_AUDIT_NETWORK is
+#  restored on exit.
 # ============================================================
 param(
     [switch]$SkipTests,
     [switch]$SkipDeploy,
-    [ValidateSet("localhost", "sepolia", "baseSepolia")]
     [string]$Network = "localhost"
 )
 
 $ErrorActionPreference = "Stop"
 $Root = $PSScriptRoot
+
+# networks.json is the single network definition (shared with Hardhat and the
+# Python backend), so the accepted names come from it rather than a fixed list.
+$NetworkDefs = (Get-Content (Join-Path $Root "networks.json") -Raw | ConvertFrom-Json).networks
+$NetworkDef = $NetworkDefs.$Network
+if ($null -eq $NetworkDef) {
+    $known = ($NetworkDefs.PSObject.Properties.Name) -join ", "
+    Write-Host "Unknown network '$Network'. Choose one of: $known" -ForegroundColor Red
+    exit 1
+}
+$IsLocal = -not $NetworkDef.is_public
 
 # --- helpers -----------------------------------------------------------------
 function Write-Step($msg) { Write-Host "`n==> $msg" -ForegroundColor Cyan }
@@ -40,9 +53,12 @@ function Wait-Rpc {
     return $false
 }
 
+$PrevNetwork = $env:AI_AUDIT_NETWORK
+Push-Location $Root
+try {
+
 # --- 1. compile --------------------------------------------------------------
 Write-Step "Compiling contracts"
-Push-Location $Root
 # Native tools (npx/hardhat) can write warnings to stderr; with EAP=Stop + 2>&1
 # that would abort the script on success, so relax it and rely on the exit code.
 $prevEAP = $ErrorActionPreference
@@ -67,8 +83,8 @@ if (-not $SkipTests) {
     Write-Host "    [SKIP] Tests skipped (-SkipTests)" -ForegroundColor Yellow
 }
 
-$IsLocal = $Network -eq "localhost"
-# The Python backend and frontend pick the chain from this variable.
+# The Python backend and frontend pick the chain from this variable; the
+# finally block below restores the shell's previous value.
 $env:AI_AUDIT_NETWORK = $Network
 
 # --- 3. start persistent Anvil node (Docker) ---------------------------------
@@ -87,14 +103,14 @@ $ErrorActionPreference = $prevEAP
 if ($composeExit -ne 0) { Write-Fail "Failed to start Anvil container (exit $composeExit)" }
 
 Write-Host "    Waiting for JSON-RPC (eth_blockNumber)…" -ForegroundColor DarkGray
-$nodeReady = Wait-Rpc -TimeoutSec 60
+$nodeReady = Wait-Rpc -Url $NetworkDef.default_rpc_url -TimeoutSec 60
 if (-not $nodeReady) {
     Write-Fail "Anvil did not respond to JSON-RPC within 60 s (check: docker logs ai-audit-anvil)"
 }
 Write-OK "Node is up and accepting RPC (container ai-audit-anvil)"
 } else {
-    Write-Step "Using public network '$Network' (no local node)"
-    Write-Host "    RPC URL and TESTNET_PRIVATE_KEY come from .env or the Hardhat keystore." -ForegroundColor DarkGray
+    Write-Step "Using public network '$($NetworkDef.display_name)' (no local node)"
+    Write-Host "    $($NetworkDef.rpc_env) and TESTNET_PRIVATE_KEY come from .env or the Hardhat keystore." -ForegroundColor DarkGray
 }
 
 # --- 4. deploy ---------------------------------------------------------------
@@ -138,4 +154,13 @@ Write-Step "Launching Streamlit app (network: $Network)"
 Write-Host "    Press Ctrl+C to stop." -ForegroundColor DarkGray
 streamlit run (Join-Path $Root "frontend\app.py")
 
-Pop-Location
+} finally {
+    # Leave the shell as it was: later commands must not be pinned to this
+    # run's network.
+    if ($null -eq $PrevNetwork) {
+        Remove-Item Env:AI_AUDIT_NETWORK -ErrorAction SilentlyContinue
+    } else {
+        $env:AI_AUDIT_NETWORK = $PrevNetwork
+    }
+    Pop-Location
+}

@@ -1,108 +1,74 @@
 """
-Testnet benchmark matrix: ``registerModel`` and ``storeRecord`` on a live chain.
+Transaction matrix: ``registerModel`` and ``storeRecord`` on any network.
 
 Every operation is sent N times (default 50) **sequentially**: each
 transaction waits for inclusion before the next is signed, so latencies are
 isolated and no nonce contention distorts them. Per transaction it records:
 
 * gas: ``gasUsed``, effective gas price, total cost (incl. the L1 data fee an
-  OP Stack L2 reports in its receipt);
+  OP Stack L2 reports in its receipt), via ``core.blockchain.receipt_cost``;
 * time to inclusion: from ``eth_sendRawTransaction`` returning until the
   receipt is observed (polling resolution = the profile's ``receipt_poll_s``),
   plus the coarser ``block.timestamp - submit time`` (1 s resolution);
 * time to ``safe`` and to ``finalized``: a background thread polls the node's
   block tags, so the run takes "send time + one finality window" instead of
-  N x finality window.
+  N x finality window. Each row says where its safe time came from.
 
-Results go to CSV (raw per-tx rows, a per-run summary and a cumulative matrix
-file). Summary rows carry mean +/- SD (sample SD), median, P95 (linear
-interpolation, ``statistics.quantiles(method="inclusive")``), min and max, and
-repeat the network description (client version, peers, block time, ...).
+Results go to CSV, named by the network context's results policy: raw
+per-tx rows and a summary per run, plus a cumulative matrix per network that
+only complete runs are appended to. Summary statistics come from
+``core.stats`` (sample SD, linear-interpolation percentiles).
 """
 
 from __future__ import annotations
 
-import csv
 import logging
-import math
 import secrets
-import statistics
 import threading
 import time
 from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timezone
+from enum import Enum
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence
 from urllib.parse import urlparse
 
-from core.config import Config
-from core.networks import NetworkProfile
+from core.blockchain import ReceiptTimeout, receipt_cost, receipt_succeeded, to_hex
+from core.context import ResultsNaming
+from core.csvio import append_csv, write_csv
+from core.networks import FinalityMode, NetworkProfile
+from core.stats import format_pm, summarize
 
 logger = logging.getLogger(__name__)
 
-OPS = ("register", "store")
-OP_LABELS = {"register": "registerModel", "store": "storeRecord"}
-MATRIX_FILE = "testnet_matrix.csv"
-# BOM so Excel shows "±" correctly; pandas/csv read it with "utf-8-sig".
-CSV_ENCODING = "utf-8-sig"
 WEI_PER_ETH = 10**18
+
+
+class Operation(str, Enum):
+    REGISTER = "register"
+    STORE = "store"
+
+    @property
+    def label(self) -> str:
+        return {"register": "registerModel", "store": "storeRecord"}[self.value]
+
+
+class SafeSource(str, Enum):
+    """Where a measurement's time-to-safe came from."""
+
+    TAG = "tag"  # the node's ``safe`` tag reached the tx's block
+    DERIVED = "derived_from_finalized"  # finalized first (or no safe tag): safe := final
+    INSTANT = "instant"  # dev node: safe = final = inclusion
+
+
+OPS = tuple(Operation)
 
 # Fixed-width payload pieces keep calldata (and so gas) constant across runs.
 _PARAMS_JSON = (
-    '{"benchmark":"testnet-matrix","framework":"sklearn","task":"classification",'
+    '{"benchmark":"tx-matrix","framework":"sklearn","task":"classification",'
     '"hyperparameters":{"n_estimators":100,"max_depth":8,"random_state":42}}'
 )
-_DESCRIPTION = "Testnet benchmark record (synthetic payload, fixed size)."
-
-
-# ----------------------------------------------------------------------
-# Statistics
-# ----------------------------------------------------------------------
-
-def _clean(values: Iterable[Any]) -> List[float]:
-    out = []
-    for v in values:
-        if v is None or v == "":
-            continue
-        f = float(v)
-        if math.isfinite(f):
-            out.append(f)
-    return out
-
-
-def percentile(values: Sequence[float], p: float) -> Optional[float]:
-    """Linear-interpolation percentile (same as numpy's default)."""
-    data = sorted(_clean(values))
-    if not data:
-        return None
-    if len(data) == 1:
-        return data[0]
-    if p == 95:
-        return statistics.quantiles(data, n=100, method="inclusive")[94]
-    k = (len(data) - 1) * p / 100.0
-    lo, hi = math.floor(k), math.ceil(k)
-    return data[lo] + (data[hi] - data[lo]) * (k - lo)
-
-
-def summarize(values: Iterable[Any]) -> Dict[str, Optional[float]]:
-    data = _clean(values)
-    if not data:
-        return {k: None for k in ("n", "mean", "sd", "median", "p95", "min", "max")} | {"n": 0}
-    return {
-        "n": len(data),
-        "mean": statistics.mean(data),
-        "sd": statistics.stdev(data) if len(data) > 1 else 0.0,
-        "median": statistics.median(data),
-        "p95": percentile(data, 95),
-        "min": min(data),
-        "max": max(data),
-    }
-
-
-def format_pm(mean: Optional[float], sd: Optional[float], digits: int) -> str:
-    if mean is None:
-        return ""
-    return f"{mean:.{digits}f} ± {(sd or 0.0):.{digits}f}"
+_DESCRIPTION = "Transaction matrix record (synthetic payload, fixed size)."
 
 
 # ----------------------------------------------------------------------
@@ -138,6 +104,7 @@ class TxMeasurement:
     inclusion_ms: Optional[float] = None
     inclusion_block_s: Optional[float] = None
     safe_ms: Optional[float] = None
+    safe_source: str = ""
     finality_ms: Optional[float] = None
     reorged: Optional[bool] = None
     # Not exported: perf_counter value when the tx was handed to the node.
@@ -163,18 +130,17 @@ SUMMARY_METRICS = [
 NETWORK_COLUMNS = [
     "network", "display_name", "layer", "stack", "chain_id", "settlement",
     "client_version", "rpc_peer_count", "network_nodes", "network_nodes_source",
-    "avg_block_time_s", "median_block_time_s", "block_sample",
-    "block_gas_limit", "base_fee_gwei_start", "safe_lag_blocks",
-    "finality_lag_blocks", "finality_lag_s", "finality_mode",
+    "avg_block_time_s", "block_sample", "block_gas_limit", "base_fee_gwei_start",
+    "safe_lag_blocks", "finality_lag_blocks", "finality_lag_s", "finality_mode",
     "finality_semantics", "rpc_host", "account", "receipt_poll_s",
     "finality_poll_s",
 ]
 
 SUMMARY_COLUMNS = (
     ["run_id", "op", "metric", "unit", "n", "mean", "sd", "mean_pm_sd",
-     "median", "p95", "min", "max"]
-    + [c for c in NETWORK_COLUMNS]
-    + ["iterations", "warmup", "started_at", "finished_at"]
+     "median", "p95", "min", "max", "safe_source"]
+    + list(NETWORK_COLUMNS)
+    + ["iterations", "warmup", "started_at", "finished_at", "aborted"]
 )
 
 
@@ -185,26 +151,6 @@ SUMMARY_COLUMNS = (
 def _utc_iso(ts: Optional[float] = None) -> str:
     dt = datetime.fromtimestamp(ts if ts is not None else time.time(), tz=timezone.utc)
     return dt.isoformat(timespec="milliseconds").replace("+00:00", "Z")
-
-
-def _to_int(value: Any) -> Optional[int]:
-    """Receipt extras (OP Stack l1Fee, ...) may arrive as hex strings."""
-    if value is None:
-        return None
-    if isinstance(value, (bytes, bytearray)):
-        return int.from_bytes(value, "big")
-    if isinstance(value, str):
-        return int(value, 16) if value.startswith("0x") else int(value)
-    return int(value)
-
-
-def _hex(value: Any) -> str:
-    if value is None:
-        return ""
-    if hasattr(value, "hex") and not isinstance(value, str):
-        text = value.hex()
-        return text if text.startswith("0x") else "0x" + text
-    return str(value)
 
 
 def _random_hash() -> str:
@@ -224,15 +170,6 @@ def rpc_host(url: str) -> str:
         return ""
 
 
-def _calldata_len(fn) -> Optional[int]:
-    try:
-        data = fn._encode_transaction_data()
-        text = data[2:] if data.startswith("0x") else data
-        return len(text) // 2
-    except Exception:
-        return None
-
-
 # ----------------------------------------------------------------------
 # Network description
 # ----------------------------------------------------------------------
@@ -249,9 +186,11 @@ def describe_network(
 ) -> Dict[str, Any]:
     """Snapshot of the chain and the RPC endpoint the run talks to.
 
-    JSON-RPC cannot report how many nodes a public network has; that number
-    comes from the caller (``--network-nodes``) together with its source.
-    ``rpc_peer_count`` is the peer count of the RPC node itself, which hosted
+    The block time is the average over the last *block_sample* blocks,
+    computed from two headers (latest and latest - N), so a dry run stays
+    cheap on a rate-limited RPC. JSON-RPC cannot report how many nodes a
+    public network has; that number comes from the caller together with its
+    source. ``rpc_peer_count`` is the RPC node's own peer count, which hosted
     providers often hide.
     """
     info: Dict[str, Any] = {
@@ -260,7 +199,7 @@ def describe_network(
         "layer": profile.layer,
         "stack": profile.stack,
         "settlement": profile.settlement,
-        "finality_mode": profile.finality_mode,
+        "finality_mode": profile.finality_mode.value,
         "finality_semantics": profile.finality_semantics,
         "rpc_host": rpc_host(rpc_url),
         "account": account,
@@ -296,21 +235,17 @@ def describe_network(
     base_fee = latest.get("baseFeePerGas")
     info["base_fee_gwei_start"] = round(int(base_fee) / 1e9, 6) if base_fee is not None else ""
 
-    sample = max(2, min(int(block_sample), latest_n + 1))
-    stamps = []
-    for n in range(latest_n - sample + 1, latest_n + 1):
+    span = min(max(int(block_sample), 1), latest_n)
+    info["avg_block_time_s"] = ""
+    info["block_sample"] = 0
+    if span >= 1:
         try:
-            stamps.append(int(w3.eth.get_block(n)["timestamp"]))
+            earlier = w3.eth.get_block(latest_n - span)
+            elapsed = int(latest["timestamp"]) - int(earlier["timestamp"])
+            info["avg_block_time_s"] = round(elapsed / span, 3)
+            info["block_sample"] = span
         except Exception:
-            continue
-    diffs = [b - a for a, b in zip(stamps, stamps[1:])]
-    if len(stamps) >= 2:
-        info["avg_block_time_s"] = round((stamps[-1] - stamps[0]) / (len(stamps) - 1), 3)
-        info["median_block_time_s"] = statistics.median(diffs)
-    else:
-        info["avg_block_time_s"] = ""
-        info["median_block_time_s"] = ""
-    info["block_sample"] = len(stamps)
+            pass
 
     for tag, key in (("safe", "safe_lag_blocks"), ("finalized", "finality_lag_blocks")):
         try:
@@ -329,12 +264,27 @@ def describe_network(
 # Finality tracking
 # ----------------------------------------------------------------------
 
+_UNSUPPORTED_MARKERS = (
+    "not supported", "unsupported", "method not found", "-32601",
+    "invalid block tag", "unknown block tag", "invalid argument",
+)
+
+
+def _tag_unsupported(exc: Exception) -> bool:
+    text = str(exc).lower()
+    return any(marker in text for marker in _UNSUPPORTED_MARKERS)
+
+
 class FinalityTracker:
     """Polls the ``safe`` / ``finalized`` tags and stamps tracked txs.
 
     A tx counts as safe/final once the tag's block number reaches the tx's
     block. At finalization the canonical block hash at that height is compared
     with the receipt's, so a reorg shows up as ``reorged=True``.
+
+    Only a "tag not supported" answer turns ``safe`` tracking off; other
+    errors (rate limits, timeouts) are retried with backoff and the next poll
+    tries again.
     """
 
     def __init__(
@@ -344,11 +294,15 @@ class FinalityTracker:
         *,
         clock: Callable[[], float] = time.perf_counter,
         sleep: Callable[[float], None] = time.sleep,
+        retries: int = 3,
+        backoff_s: float = 0.5,
     ):
         self.w3 = w3
         self.poll_s = poll_s
         self.clock = clock
         self.sleep = sleep
+        self.retries = retries
+        self.backoff_s = backoff_s
         self._pending: List[TxMeasurement] = []
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -366,13 +320,18 @@ class FinalityTracker:
             return sum(1 for m in self._pending if m.finality_ms is None)
 
     def _tag_number(self, tag: str) -> Optional[int]:
-        try:
-            return int(self.w3.eth.get_block(tag)["number"])
-        except Exception:
-            if tag == "safe":
-                self.safe_supported = False
-            self.errors += 1
-            return None
+        for attempt in range(self.retries):
+            try:
+                return int(self.w3.eth.get_block(tag)["number"])
+            except Exception as exc:
+                self.errors += 1
+                if _tag_unsupported(exc):
+                    if tag == "safe":
+                        self.safe_supported = False
+                    return None
+                if attempt + 1 < self.retries:
+                    self.sleep(self.backoff_s * 2 ** attempt)
+        return None
 
     def poll_once(self) -> None:
         with self._lock:
@@ -388,12 +347,14 @@ class FinalityTracker:
             elapsed = (now - m.submitted_perf) * 1000
             if safe_n is not None and m.safe_ms is None and safe_n >= m.block_number:
                 m.safe_ms = elapsed
+                m.safe_source = SafeSource.TAG.value
             if final_n is not None and final_n >= m.block_number:
                 if m.safe_ms is None:
                     m.safe_ms = elapsed  # finalized implies safe
+                    m.safe_source = SafeSource.DERIVED.value
                 m.finality_ms = elapsed
                 try:
-                    canonical = _hex(self.w3.eth.get_block(m.block_number)["hash"])
+                    canonical = to_hex(self.w3.eth.get_block(m.block_number)["hash"])
                     m.reorged = canonical.lower() != m.block_hash.lower()
                 except Exception:
                     m.reorged = None
@@ -433,14 +394,10 @@ class FinalityTracker:
 # Runner
 # ----------------------------------------------------------------------
 
-class InclusionTimeout(RuntimeError):
-    pass
-
-
 @dataclass
 class MatrixConfig:
     iterations: int = 50
-    ops: Sequence[str] = OPS
+    ops: Sequence[Operation] = OPS
     warmup: int = 1
     track_finality: bool = True
     finality_timeout_s: float = 1800
@@ -449,7 +406,6 @@ class MatrixConfig:
     network_nodes: Optional[str] = None
     network_nodes_source: Optional[str] = None
     block_sample: int = 100
-    out_dir: Optional[Path] = None
 
 
 @dataclass
@@ -463,56 +419,64 @@ class RunResult:
     matrix_path: Optional[Path] = None
     started_at: str = ""
     finished_at: str = ""
-    # Fatal stop (interrupt, inclusion timeout): partial results, not appended
-    # to the cumulative matrix.
+    # Fatal stop (any exception, interrupt): partial results, not appended to
+    # the cumulative matrix.
     aborted: Optional[str] = None
     # Non-fatal problem (some tx never reached finality in time).
     warning: Optional[str] = None
 
 
-class TestnetMatrix:
-    """Runs the matrix against a ``BlockchainService`` with a signing key."""
+class TxMatrix:
+    """Runs the matrix through a ``BlockchainService`` holding a signing key.
+
+    The network (profile, RPC, deployment) is the service's context; output
+    file names come from *results* (``None``: write nothing).
+    """
 
     def __init__(
         self,
         bc,
-        profile: NetworkProfile,
         cfg: MatrixConfig,
         *,
+        results: Optional[ResultsNaming] = None,
         log: Callable[[str], None] = print,
     ):
         self.bc = bc
         self.w3 = bc.w3
-        self.profile = profile
+        self.profile: NetworkProfile = bc.profile
         self.cfg = cfg
+        self.results = results
         self.log = log
         self.run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        self.tracker = FinalityTracker(self.w3, profile.finality_poll_s)
+        self.tracker = FinalityTracker(self.w3, self.profile.finality_poll_s)
+        self._in_flight: Optional[TxMeasurement] = None
 
     # -- payloads ------------------------------------------------------
 
-    def register_fn(self, iteration: int):
-        return self.bc._register_model_fn(
-            model_name=f"tnbench-{self.run_id}",
-            model_version=f"1.0.{iteration:04d}",
+    def register_call(self, iteration: int, warmup: bool = False):
+        # Warm-up and measured transactions get distinct versions, so every
+        # model the run registers is identifiable on-chain.
+        suffix = "-warmup" if warmup else ""
+        return self.bc.register_model_call(
+            model_name=f"txmatrix-{self.run_id}",
+            model_version=f"1.0.{iteration:04d}{suffix}",
             model_hash=_random_hash(),
             dataset_hash=_random_hash(),
             training_params=_PARAMS_JSON,
             accuracy=9000,
-            ipfs_cid="",
             model_type="benchmark",
             description=_DESCRIPTION,
             provenance_hash=_random_hash(),
-            metadata_uri="",
         )
 
-    def store_fn(self, model_id: int):
-        return self.bc._store_inference_fn(model_id, _random_hash(), _random_hash())
+    def store_call(self, model_id: int):
+        return self.bc.store_inference_call(model_id, _random_hash(), _random_hash())
 
-    def _fn_for(self, op: str, iteration: int, model_id: Optional[int]):
-        if op == "register":
-            return self.register_fn(iteration)
-        return self.store_fn(model_id or 1)
+    def _call_for(self, op: Operation, iteration: int, model_id: Optional[int],
+                  warmup: bool = False):
+        if op is Operation.REGISTER:
+            return self.register_call(iteration, warmup)
+        return self.store_call(model_id or 1)
 
     # -- preflight -----------------------------------------------------
 
@@ -528,11 +492,6 @@ class TestnetMatrix:
                 raise RuntimeError(message)
             # Dev nodes differ (Anvil 1337, `hardhat node` 31337).
             self.log(f"Warning: {message}")
-        if self.bc.registry is None or self.bc.inference is None:
-            raise RuntimeError(
-                f"No contract addresses for {self.profile.key!r}. Deploy first: "
-                f"npx hardhat run scripts/deploy.js --network {self.profile.key}"
-            )
         if not self.bc.has_auditor_role():
             raise RuntimeError(f"{self.bc.address} lacks AUDITOR_ROLE on this deployment.")
 
@@ -543,19 +502,17 @@ class TestnetMatrix:
             int(base_fee) + int(fees.get("maxPriorityFeePerGas", 0))
             if base_fee is not None else max_fee
         )
-        per_op = {}
+        per_op: Dict[str, int] = {}
         total_gas = 0
         n_tx = self.cfg.iterations + self.cfg.warmup
         for op in self.cfg.ops:
-            fn = self._fn_for(op, 0, self.cfg.model_id)
-            gas = int(fn.estimate_gas({"from": self.bc.address}))
-            per_op[op] = gas
+            gas = self.bc.estimate_gas(self._call_for(op, 0, self.cfg.model_id))
+            per_op[op.value] = gas
             total_gas += gas * n_tx
-        if "store" in self.cfg.ops and self.cfg.model_id is None:
+        if Operation.STORE in self.cfg.ops and self.cfg.model_id is None:
             # One extra registerModel creates the model storeRecord points at.
-            total_gas += per_op.get("register") or int(
-                self.register_fn(0).estimate_gas({"from": self.bc.address})
-            )
+            total_gas += per_op.get(Operation.REGISTER.value) or self.bc.estimate_gas(
+                self.register_call(0))
         balance = int(self.w3.eth.get_balance(self.bc.address))
         return {
             "chain_id": chain_id,
@@ -570,60 +527,40 @@ class TestnetMatrix:
 
     # -- measurement ---------------------------------------------------
 
-    def _wait_receipt(self, tx_hash: str):
-        from web3.exceptions import TransactionNotFound
-
-        deadline = time.perf_counter() + self.cfg.inclusion_timeout_s
-        poll = self.profile.receipt_poll_s
-        while True:
-            try:
-                receipt = self.w3.eth.get_transaction_receipt(tx_hash)
-                if receipt is not None and receipt.get("blockNumber") is not None:
-                    return receipt, time.perf_counter()
-            except TransactionNotFound:
-                pass
-            if time.perf_counter() > deadline:
-                raise InclusionTimeout(
-                    f"{tx_hash} not included within {self.cfg.inclusion_timeout_s:.0f}s"
-                )
-            time.sleep(poll)
-
-    def measure_one(self, op: str, iteration: int, warmup: bool, model_id: Optional[int]) -> TxMeasurement:
-        from core.blockchain import receipt_succeeded
-
-        fn = self._fn_for(op, iteration, model_id)
-        calldata = _calldata_len(fn)
-        sent = self.bc.sign_and_submit(fn)
+    def measure_one(self, op: Operation, iteration: int, warmup: bool,
+                    model_id: Optional[int]) -> TxMeasurement:
+        call = self._call_for(op, iteration, model_id, warmup)
+        sent = self.bc.sign_and_submit(call)
         m = TxMeasurement(
             run_id=self.run_id,
             network=self.profile.key,
-            op=op,
+            op=op.value,
             iteration=iteration,
             warmup=warmup,
             tx_hash=sent.tx_hash,
             nonce=sent.nonce,
             tx_type=sent.tx_type,
             submitted_at_utc=_utc_iso(sent.submitted_unix),
-            calldata_bytes=calldata,
+            calldata_bytes=call.calldata_size,
             gas_limit=sent.gas_limit,
             sign_ms=sent.sign_ms,
             submit_rpc_ms=sent.submit_ms,
             submitted_perf=sent.submitted_perf,
         )
-        self._last = m
-        receipt, seen_perf = self._wait_receipt(sent.tx_hash)
+        self._in_flight = m
+        receipt, seen_perf = self.bc.wait_for_receipt(sent.tx_hash, self.cfg.inclusion_timeout_s)
         m.inclusion_ms = (seen_perf - sent.submitted_perf) * 1000
         m.block_number = int(receipt["blockNumber"])
-        m.block_hash = _hex(receipt.get("blockHash"))
+        m.block_hash = to_hex(receipt.get("blockHash"))
         m.status = "success" if receipt_succeeded(receipt) else "reverted"
-        m.gas_used = int(receipt.get("gasUsed", 0))
-        price = receipt.get("effectiveGasPrice")
-        m.effective_gas_price_wei = int(price) if price is not None else None
-        m.execution_cost_wei = m.gas_used * (m.effective_gas_price_wei or 0)
-        m.l1_fee_wei = _to_int(receipt.get("l1Fee"))
-        m.l1_gas_used = _to_int(receipt.get("l1GasUsed"))
-        m.cost_wei = m.execution_cost_wei + (m.l1_fee_wei or 0)
-        m.cost_eth = m.cost_wei / WEI_PER_ETH
+        cost = receipt_cost(receipt)
+        m.gas_used = cost.gas_used
+        m.effective_gas_price_wei = cost.effective_gas_price_wei
+        m.execution_cost_wei = cost.execution_cost_wei
+        m.l1_fee_wei = cost.l1_fee_wei
+        m.l1_gas_used = cost.l1_gas_used
+        m.cost_wei = cost.total_cost_wei
+        m.cost_eth = None if cost.total_cost_wei is None else cost.total_cost_wei / WEI_PER_ETH
         try:
             block = self.w3.eth.get_block(m.block_number)
             m.block_timestamp = int(block["timestamp"])
@@ -633,18 +570,20 @@ class TestnetMatrix:
         except Exception:
             pass
 
-        if self.profile.finality_mode == "instant":
+        if self.profile.finality_mode is FinalityMode.INSTANT:
             m.safe_ms = m.inclusion_ms
             m.finality_ms = m.inclusion_ms
+            m.safe_source = SafeSource.INSTANT.value
             m.reorged = False
         elif self.cfg.track_finality:
             self.tracker.track(m)
+        self._in_flight = None
         return m
 
     def _register_setup_model(self) -> int:
         self.log("Registering the model that storeRecord will reference...")
         result = self.bc.register_model(
-            model_name=f"tnbench-{self.run_id}",
+            model_name=f"txmatrix-{self.run_id}",
             model_version="setup",
             model_hash=_random_hash(),
             training_params=_PARAMS_JSON,
@@ -655,6 +594,24 @@ class TestnetMatrix:
         self.log(f"  model id {result['model_id']} (tx {result['tx_hash']})")
         return int(result["model_id"])
 
+    def _measure_all(self, measurements: List[TxMeasurement]) -> None:
+        cfg = self.cfg
+        model_id = cfg.model_id
+        if Operation.STORE in cfg.ops and model_id is None:
+            model_id = self._register_setup_model()
+        total = cfg.warmup + cfg.iterations
+        for op in cfg.ops:
+            self.log(f"{op.label}: {cfg.warmup} warm-up + {cfg.iterations} measured")
+            for i in range(total):
+                warm = i < cfg.warmup
+                m = self.measure_one(op, i if warm else i - cfg.warmup, warm, model_id)
+                measurements.append(m)
+                tag = "warm-up" if warm else f"{i - cfg.warmup + 1}/{cfg.iterations}"
+                self.log(
+                    f"  [{tag}] {m.status} block {m.block_number} gas {m.gas_used} "
+                    f"inclusion {m.inclusion_ms:.0f} ms"
+                )
+
     def run(self) -> RunResult:
         cfg = self.cfg
         started_at = _utc_iso()
@@ -662,7 +619,7 @@ class TestnetMatrix:
             self.w3,
             self.profile,
             account=self.bc.address,
-            rpc_url=Config.RPC_URL,
+            rpc_url=self.bc.ctx.rpc_url,
             network_nodes=cfg.network_nodes,
             network_nodes_source=cfg.network_nodes_source,
             block_sample=cfg.block_sample,
@@ -672,25 +629,11 @@ class TestnetMatrix:
             run_id=self.run_id, network=network, measurements=measurements,
             summary=[], started_at=started_at,
         )
-        use_tracker = cfg.track_finality and self.profile.finality_mode == "tag"
+        use_tracker = cfg.track_finality and self.profile.finality_mode is FinalityMode.TAG
         if use_tracker:
             self.tracker.start()
         try:
-            model_id = cfg.model_id
-            if "store" in cfg.ops and model_id is None:
-                model_id = self._register_setup_model()
-            total = cfg.warmup + cfg.iterations
-            for op in cfg.ops:
-                self.log(f"{OP_LABELS[op]}: {cfg.warmup} warm-up + {cfg.iterations} measured")
-                for i in range(total):
-                    warm = i < cfg.warmup
-                    m = self.measure_one(op, i - cfg.warmup if not warm else i, warm, model_id)
-                    measurements.append(m)
-                    tag = "warm-up" if warm else f"{i - cfg.warmup + 1}/{cfg.iterations}"
-                    self.log(
-                        f"  [{tag}] {m.status} block {m.block_number} gas {m.gas_used} "
-                        f"inclusion {m.inclusion_ms:.0f} ms"
-                    )
+            self._measure_all(measurements)
             if use_tracker:
                 self.log(
                     f"Waiting for {self.tracker.pending} tx to reach 'finalized' "
@@ -711,25 +654,26 @@ class TestnetMatrix:
                     self.log(result.warning)
         except KeyboardInterrupt:
             result.aborted = "interrupted by user"
-            self.log("Interrupted - writing partial results.")
-        except InclusionTimeout as exc:
-            result.aborted = str(exc)
-            self.log(f"Aborting: {exc}")
-            last = getattr(self, "_last", None)
-            if last is not None and last not in measurements:
-                last.status = "timeout"
-                measurements.append(last)
+        except Exception as exc:  # any failure makes the run partial
+            result.aborted = f"{type(exc).__name__}: {self.bc.ctx.redact(exc)}"
+            in_flight = self._in_flight
+            if in_flight is not None and in_flight not in measurements:
+                in_flight.status = "timeout" if isinstance(exc, ReceiptTimeout) else "failed"
+                measurements.append(in_flight)
         finally:
             if use_tracker:
                 self.tracker.stop()
+            if result.aborted:
+                self.log(f"Aborting: {result.aborted} - writing partial results.")
             result.finished_at = _utc_iso()
             result.summary = build_summary(
-                measurements, network, run_id=self.run_id,
+                measurements, network, ops=cfg.ops, run_id=self.run_id,
                 iterations=cfg.iterations, warmup=cfg.warmup,
                 started_at=started_at, finished_at=result.finished_at,
+                aborted=result.aborted,
             )
-            if cfg.out_dir is not None:
-                write_results(result, Path(cfg.out_dir))
+            if self.results is not None:
+                write_results(result, self.results)
         return result
 
 
@@ -741,30 +685,35 @@ def build_summary(
     measurements: Sequence[TxMeasurement],
     network: Dict[str, Any],
     *,
+    ops: Sequence[Operation] = OPS,
     run_id: str,
     iterations: int,
     warmup: int,
     started_at: str,
     finished_at: str,
+    aborted: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
+    """One row per (operation, metric); n=0 rows when nothing was measured."""
     rows = []
-    ops = [op for op in OPS if any(m.op == op for m in measurements)]
     for op in ops:
-        counted = [m for m in measurements if m.op == op and m.counted]
+        counted = [m for m in measurements if m.op == op.value and m.counted]
+        sources = sorted({m.safe_source for m in counted if m.safe_source})
         for metric, unit, digits in SUMMARY_METRICS:
             stats = summarize(getattr(m, metric) for m in counted)
             row: Dict[str, Any] = {
                 "run_id": run_id,
-                "op": OP_LABELS[op],
+                "op": op.label,
                 "metric": metric,
                 "unit": unit,
-                **{k: _round(v, digits) for k, v in stats.items() if k != "n"},
                 "n": stats["n"],
+                **{k: _round(stats[k], digits) for k in ("mean", "sd", "median", "p95", "min", "max")},
                 "mean_pm_sd": format_pm(stats["mean"], stats["sd"], digits),
+                "safe_source": ",".join(sources) if metric == "safe_ms" else "",
                 "iterations": iterations,
                 "warmup": warmup,
                 "started_at": started_at,
                 "finished_at": finished_at,
+                "aborted": aborted or "",
             }
             for col in NETWORK_COLUMNS:
                 row[col] = network.get(col, "")
@@ -781,61 +730,22 @@ def _round(value: Optional[float], digits: int) -> Any:
 def _raw_row(m: TxMeasurement) -> Dict[str, Any]:
     data = asdict(m)
     data.pop("submitted_perf", None)
-    for key in ("sign_ms", "submit_rpc_ms", "inclusion_ms", "safe_ms", "finality_ms"):
+    for key in ("sign_ms", "submit_rpc_ms", "inclusion_ms", "inclusion_block_s",
+                "safe_ms", "finality_ms"):
         if data.get(key) is not None:
             data[key] = round(data[key], 3)
-    if data.get("inclusion_block_s") is not None:
-        data["inclusion_block_s"] = round(data["inclusion_block_s"], 3)
     if data.get("cost_eth") is not None:
         data["cost_eth"] = f"{data['cost_eth']:.18f}".rstrip("0").rstrip(".")
     return {k: ("" if v is None else v) for k, v in data.items()}
 
 
-def _write_csv(path: Path, columns: Sequence[str], rows: Iterable[Dict[str, Any]]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    with open(tmp, "w", newline="", encoding=CSV_ENCODING) as f:
-        writer = csv.DictWriter(f, fieldnames=list(columns), extrasaction="ignore")
-        writer.writeheader()
-        for row in rows:
-            writer.writerow(row)
-    tmp.replace(path)
-
-
-def append_matrix(path: Path, rows: Sequence[Dict[str, Any]]) -> Path:
-    """Append summary rows to the cumulative matrix CSV.
-
-    If an older file has a different header, the rows go to a dated sibling
-    instead of corrupting it.
-    """
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists():
-        with open(path, newline="", encoding=CSV_ENCODING) as f:
-            header = next(csv.reader(f), [])
-        if header != list(SUMMARY_COLUMNS):
-            alt = path.with_name(f"{path.stem}_{datetime.now():%Y%m%d%H%M%S}{path.suffix}")
-            logger.warning("%s has an older header; writing %s instead", path.name, alt.name)
-            _write_csv(alt, SUMMARY_COLUMNS, rows)
-            return alt
-        with open(path, "a", newline="", encoding=CSV_ENCODING) as f:
-            writer = csv.DictWriter(f, fieldnames=SUMMARY_COLUMNS, extrasaction="ignore")
-            for row in rows:
-                writer.writerow(row)
-        return path
-    _write_csv(path, SUMMARY_COLUMNS, rows)
-    return path
-
-
-def write_results(result: RunResult, out_dir: Path) -> RunResult:
-    stem = f"testnet_{result.network.get('network', 'unknown')}_{result.run_id}"
-    result.raw_path = out_dir / f"{stem}_raw.csv"
-    result.summary_path = out_dir / f"{stem}_summary.csv"
-    _write_csv(result.raw_path, RAW_COLUMNS, (_raw_row(m) for m in result.measurements))
-    _write_csv(result.summary_path, SUMMARY_COLUMNS, result.summary)
+def write_results(result: RunResult, results: ResultsNaming) -> RunResult:
+    """Per-run raw + summary CSVs; complete runs also go to the cumulative one."""
+    result.raw_path = write_csv(results.tx_matrix_raw(result.run_id), RAW_COLUMNS,
+                                (_raw_row(m) for m in result.measurements))
+    result.summary_path = write_csv(results.tx_matrix_summary(result.run_id),
+                                    SUMMARY_COLUMNS, result.summary)
     if result.summary and not result.aborted:
-        result.matrix_path = append_matrix(out_dir / MATRIX_FILE, result.summary)
+        result.matrix_path = append_csv(results.tx_matrix_cumulative(), SUMMARY_COLUMNS,
+                                        result.summary)
     return result
-
-
-def default_out_dir() -> Path:
-    return Path(Config.BENCHMARK_RESULTS_DIR) / "testnet"

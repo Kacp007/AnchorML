@@ -475,8 +475,7 @@ coverage.lcov
 *.prof
 *.pstats
 
-# Generated documentation output. 
-/docs/*
+# Generated documentation output.
 /site/
 
 # Temporary and operating-system files not covered above
@@ -506,4 +505,3 @@ Desktop.ini
 *.msix
 *.msm
 *.msp
-CLAUDE.md

@@ -32,7 +32,7 @@ def _finish_role_transaction() -> None:
     if tx_state.status == "pending":
         st.info("Confirm the role change in MetaMask.")
     elif tx_state.status == "error":
-        st.error(f"Role transaction rejected: {tx_state.error}")
+        st.error(f"Role transaction rejected: {friendly_error(tx_state.error)}")
     elif tx_state.status == "success":
         try:
             complete_wallet_receipt(tx_state.tx_hash, key="role-change")

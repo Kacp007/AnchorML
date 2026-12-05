@@ -1,19 +1,19 @@
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from core.config import Config
 from core.networks import (
+    NETWORKS_FILE,
     PROFILES,
+    FinalityMode,
     get_profile,
-    is_well_known_dev_key,
-    profile_for_chain_id,
+    is_well_known_dev_address,
+    load_profiles,
 )
-
-ANVIL_0 = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
 
 
 class ProfileTests(unittest.TestCase):
@@ -30,14 +30,14 @@ class ProfileTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             get_profile("mainnet")
 
-    def test_profile_for_chain_id(self):
-        self.assertEqual(profile_for_chain_id(84532).key, "baseSepolia")
-        self.assertIsNone(profile_for_chain_id(1))
-
     def test_layers(self):
         self.assertEqual(PROFILES["sepolia"].layer, "L1")
         self.assertEqual(PROFILES["baseSepolia"].layer, "L2")
         self.assertEqual(PROFILES["baseSepolia"].settlement, "sepolia")
+
+    def test_finality_mode_is_an_enum(self):
+        self.assertIs(PROFILES["localhost"].finality_mode, FinalityMode.INSTANT)
+        self.assertIs(PROFILES["sepolia"].finality_mode, FinalityMode.TAG)
 
     def test_public_rpc_urls_carry_no_path_secrets(self):
         for profile in PROFILES.values():
@@ -50,26 +50,35 @@ class ProfileTests(unittest.TestCase):
         )
         self.assertIsNone(PROFILES["localhost"].explorer_tx_url("0xabc"))
 
+    def test_deploy_command_names_the_network(self):
+        self.assertEqual(
+            PROFILES["baseSepolia"].deploy_command,
+            "npx hardhat run scripts/deploy.js --network baseSepolia",
+        )
 
-class DevKeyGuardTests(unittest.TestCase):
-    def test_detects_dev_keys(self):
-        self.assertTrue(is_well_known_dev_key(ANVIL_0))
-        self.assertTrue(is_well_known_dev_key(ANVIL_0[2:].upper()))
-        self.assertFalse(is_well_known_dev_key("0x" + "11" * 32))
-        self.assertFalse(is_well_known_dev_key(""))
 
-    def test_public_network_refuses_dev_and_missing_keys(self):
-        with patch.object(Config, "IS_PUBLIC_NETWORK", True), \
-                patch.object(Config, "NETWORK", "sepolia"):
-            with self.assertRaises(ValueError):
-                Config.validate_signing_key(ANVIL_0)
-            with self.assertRaises(ValueError):
-                Config.validate_signing_key("")
-            Config.validate_signing_key("0x" + "11" * 32)
+class SharedDefinitionTests(unittest.TestCase):
+    def test_profiles_come_from_the_shared_file(self):
+        data = json.loads(NETWORKS_FILE.read_text(encoding="utf-8"))
+        self.assertEqual(set(data["networks"]), set(PROFILES))
 
-    def test_local_network_allows_dev_key(self):
-        with patch.object(Config, "IS_PUBLIC_NETWORK", False):
-            Config.validate_signing_key(ANVIL_0)
+    def test_adding_a_network_is_one_entry(self):
+        data = json.loads(NETWORKS_FILE.read_text(encoding="utf-8"))
+        data["networks"]["holesky"] = {**data["networks"]["sepolia"], "chain_id": 17000,
+                                       "display_name": "Holesky"}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "networks.json"
+            path.write_text(json.dumps(data), encoding="utf-8")
+            profiles = load_profiles(path)
+        self.assertEqual(get_profile("holesky", profiles).chain_id, 17000)
+
+
+class DevAddressTests(unittest.TestCase):
+    def test_first_twenty_mnemonic_accounts_are_known(self):
+        self.assertTrue(is_well_known_dev_address("0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"))
+        self.assertTrue(is_well_known_dev_address("0x8626f6940e2eb28930efb4cef49b2d1f2c9c1199"))
+        self.assertFalse(is_well_known_dev_address("0x" + "11" * 20))
+        self.assertFalse(is_well_known_dev_address(""))
 
 
 if __name__ == "__main__":

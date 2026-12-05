@@ -4,10 +4,12 @@ import bootstrap  # noqa: F401  -- sets sys.path (backend + frontend)
 
 import streamlit as st
 
+from core.config import Config
 from components.ui import (
     enumerate_models,
     format_accuracy,
     format_timestamp,
+    friendly_error,
     get_bc,
     model_picker,
     node_status,
@@ -21,8 +23,8 @@ page_header("Dashboard", "Live overview of everything recorded on-chain.")
 
 try:
     bc = get_bc()
-except Exception:
-    st.error("Cannot initialise the blockchain service. Is the node running and deployed?")
+except Exception as exc:
+    st.error(f"Cannot initialise the blockchain service. {friendly_error(exc)}")
     st.stop()
 
 if not node_status(bc):
@@ -35,7 +37,7 @@ try:
 except Exception:
     st.error(
         "The node is running but the contracts could not be read. Deploy them "
-        "with `npx hardhat run scripts/deploy.js --network localhost`."
+        f"with `{Config.PROFILE.deploy_command}`."
     )
     st.stop()
 

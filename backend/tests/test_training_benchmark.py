@@ -7,6 +7,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from core.config import Config
+from core.context import resolve_context
 from training.base import TrainingResult
 from training.benchmark import (
     read_training_telemetry,
@@ -16,13 +17,18 @@ from training.benchmark import (
 from training.service import TrainingService
 
 
+def isolated_context(directory, network="localhost"):
+    """A context whose local state lives under *directory* (never the real .env)."""
+    return resolve_context(network, environ={}, root=Path(directory))
+
+
 MODEL_HASH = "a" * 64
 
 
 class TrainingTelemetryTests(unittest.TestCase):
     def test_round_trip_and_registration_update(self):
         with tempfile.TemporaryDirectory() as directory:
-            with patch.object(Config, "BENCHMARK_RESULTS_DIR", directory):
+            with Config.using(isolated_context(directory)):
                 path = write_training_telemetry(
                     model_hash=MODEL_HASH,
                     model_name="sentiment",
@@ -148,7 +154,7 @@ class GeneralBenchmarkPersistTests(unittest.TestCase):
 
         payload = {"register": {"avg_gas": 210000, "avg_ms": 12.5}}
         with tempfile.TemporaryDirectory() as directory:
-            with patch.object(Config, "BENCHMARK_RESULTS_DIR", directory):
+            with Config.using(isolated_context(directory)):
                 path = write_general_benchmark_results(payload)
                 self.assertTrue(path.exists())
                 saved = read_latest_general_benchmark()

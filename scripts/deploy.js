@@ -12,6 +12,8 @@ const DEPLOYMENTS_DIR = path.join(ROOT, "deployments");
 const LEGACY_PATH = path.join(ROOT, "deployed_addresses.json");
 const LOCAL_NETWORKS = new Set(["localhost", "hardhat"]);
 const CONTRACTS = ["AccessRegistry", "AIModelRegistry", "ModelAudit", "InferenceStore"];
+// The network definition shared with the Python backend.
+const NETWORK_DEFS = JSON.parse(fs.readFileSync(path.join(ROOT, "networks.json"), "utf8")).networks;
 
 function deploymentPath(networkName) {
   return path.join(DEPLOYMENTS_DIR, `${networkName}.json`);
@@ -59,6 +61,23 @@ async function existingDeploymentIsLive(ethers, networkName, chainId) {
   return saved;
 }
 
+// Upper-bound cost of deploying all four contracts at the current max fee.
+// The dependent contracts only store the registry address, so the deployer
+// address stands in for it while estimating.
+async function estimateDeploymentCost(ethers, deployer, initialAuditor) {
+  const fees = await ethers.provider.getFeeData();
+  const feePerGas = fees.maxFeePerGas ?? fees.gasPrice;
+  if (feePerGas === null || feePerGas === undefined) return null;
+  let gas = 0n;
+  for (const name of CONTRACTS) {
+    const factory = await ethers.getContractFactory(name, deployer);
+    const args = name === "AccessRegistry" ? [deployer.address, initialAuditor] : [deployer.address];
+    const tx = await factory.getDeployTransaction(...args);
+    gas += await ethers.provider.estimateGas({ ...tx, from: deployer.address });
+  }
+  return { gas, cost: gas * feePerGas };
+}
+
 async function deployContract(ethers, name, args) {
   const factory = await ethers.getContractFactory(name);
   const contract = await factory.deploy(...args);
@@ -77,8 +96,18 @@ async function main() {
   const { ethers } = connection;
   const networkName = connection.networkName;
   const chainId = Number((await ethers.provider.getNetwork()).chainId);
-  const isLocal = LOCAL_NETWORKS.has(networkName);
+  // The in-process EDR chain (no --network) is thrown away when the script
+  // exits, so it is deployed to as a smoke test but never recorded.
+  const inProcess = connection.networkConfig?.type === "edr-simulated";
+  const isLocal = inProcess || LOCAL_NETWORKS.has(networkName);
   console.log(`Network: ${networkName} (chainId ${chainId})`);
+  const def = NETWORK_DEFS[networkName];
+  if (def && Number(def.chain_id) !== chainId) {
+    throw new Error(
+      `${networkName} RPC reports chainId ${chainId}, but networks.json expects ${def.chain_id}. ` +
+      `Check ${def.rpc_env}.`
+    );
+  }
 
   // Skip deployment when live contracts already exist (unless FORCE_DEPLOY=1).
   if (process.env.FORCE_DEPLOY !== "1") {
@@ -109,8 +138,21 @@ async function main() {
   console.log("Deploying contracts with account:", deployer.address);
   const balance = await ethers.provider.getBalance(deployer.address);
   console.log("Deployer balance:", ethers.formatEther(balance), "ETH");
-  if (!isLocal && balance === 0n) {
-    throw new Error(`Deployer ${deployer.address} has no ETH on ${networkName}. Fund it from a faucet first.`);
+  if (!isLocal) {
+    const estimate = await estimateDeploymentCost(ethers, deployer, initialAuditor);
+    if (estimate) {
+      console.log(
+        `Estimated deployment: ${estimate.gas} gas, up to ${ethers.formatEther(estimate.cost)} ETH`
+      );
+    }
+    const needed = estimate ? estimate.cost : 1n;
+    if (balance < needed) {
+      throw new Error(
+        `Deployer ${deployer.address} has ${ethers.formatEther(balance)} ETH on ${networkName}, ` +
+        `below the estimated ${estimate ? ethers.formatEther(estimate.cost) : "non-zero"} ETH ` +
+        `deployment cost. Fund it from a faucet first.`
+      );
+    }
   }
 
   // The deployer is admin + auditor; initialAuditor also gets AUDITOR_ROLE.
@@ -133,6 +175,10 @@ async function main() {
     timestamp: new Date().toISOString()
   };
 
+  if (inProcess) {
+    console.log("\nIn-process chain: addresses not recorded (use --network localhost for Anvil).");
+    return;
+  }
   fs.mkdirSync(DEPLOYMENTS_DIR, { recursive: true });
   const outPath = deploymentPath(networkName);
   fs.writeFileSync(outPath, JSON.stringify(addresses, null, 2));

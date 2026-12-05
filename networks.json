@@ -1,0 +1,56 @@
+{
+  "_comment": "Single network definition shared by the Python backend (backend/core/networks.py), Hardhat (hardhat.config.js) and start.ps1. Keys are the network names everywhere: AI_AUDIT_NETWORK, --network flags and Hardhat networks.",
+  "networks": {
+    "localhost": {
+      "display_name": "AI Audit Anvil",
+      "chain_id": 1337,
+      "layer": "L1",
+      "stack": "anvil (local dev node, automine)",
+      "is_public": false,
+      "rpc_env": "RPC_URL",
+      "default_rpc_url": "http://127.0.0.1:8545",
+      "public_rpc_url": "http://127.0.0.1:8545",
+      "explorer_url": "",
+      "settlement": "",
+      "finality_semantics": "dev node, no consensus: final on inclusion",
+      "finality_mode": "instant",
+      "receipt_poll_s": 0.05,
+      "finality_poll_s": 0.5,
+      "hardhat_chain_type": "l1"
+    },
+    "sepolia": {
+      "display_name": "Sepolia",
+      "chain_id": 11155111,
+      "layer": "L1",
+      "stack": "ethereum-pos (Casper FFG + LMD-GHOST)",
+      "is_public": true,
+      "rpc_env": "SEPOLIA_RPC_URL",
+      "default_rpc_url": "https://ethereum-sepolia-rpc.publicnode.com",
+      "public_rpc_url": "https://ethereum-sepolia-rpc.publicnode.com",
+      "explorer_url": "https://sepolia.etherscan.io",
+      "settlement": "",
+      "finality_semantics": "L1 PoS: finalized checkpoint (~2 epochs)",
+      "finality_mode": "tag",
+      "receipt_poll_s": 0.25,
+      "finality_poll_s": 4.0,
+      "hardhat_chain_type": "l1"
+    },
+    "baseSepolia": {
+      "display_name": "Base Sepolia",
+      "chain_id": 84532,
+      "layer": "L2",
+      "stack": "op-stack (optimistic rollup, single sequencer)",
+      "is_public": true,
+      "rpc_env": "BASE_SEPOLIA_RPC_URL",
+      "default_rpc_url": "https://sepolia.base.org",
+      "public_rpc_url": "https://sepolia.base.org",
+      "explorer_url": "https://sepolia.basescan.org",
+      "settlement": "sepolia",
+      "finality_semantics": "L2: block derived from an L1 batch that is finalized on Sepolia",
+      "finality_mode": "tag",
+      "receipt_poll_s": 0.05,
+      "finality_poll_s": 4.0,
+      "hardhat_chain_type": "op"
+    }
+  }
+}

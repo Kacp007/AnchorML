@@ -103,23 +103,33 @@ ich w publicznych sieciach ani przesyłać na nie prawdziwych środków.
 
 ## Publiczny testnet (Sepolia L1, Base Sepolia L2)
 
-Wybór sieci odbywa się przez `AI_AUDIT_NETWORK` (`localhost`, `sepolia`,
-`baseSepolia`). Ta sama nazwa jest siecią Hardhata, więc deploy, backend,
-CLI, frontend i matryca testowa trafiają na ten sam łańcuch. Adresy kontraktów
-są zapisywane osobno dla każdej sieci w `deployments/<sieć>.json`, dzięki
-czemu lokalny Anvil i testnet się nie nadpisują.
+Lokalny Anvil i testnety działają obok siebie. Sieć wybiera (pierwsze
+trafienie wygrywa): flaga `--network` (CLI, oba skrypty matryc) lub
+`-Network` (`start.ps1`), zmienna `AI_AUDIT_NETWORK` w środowisku procesu,
+ta sama zmienna w `.env`, a na końcu domyślnie `localhost`. Definicje sieci
+(chain id, warstwa, explorer, publiczny RPC dla MetaMask, finalność) są
+w jednym pliku `networks.json`, wspólnym dla Hardhata, skryptu deploy,
+`start.ps1` i backendu. Każda sieć ma własne adresy kontraktów
+(`deployments/<sieć>.json`), własne katalogi stanu (`models/<sieć>/`,
+`manifests/<sieć>/`, `training-params/<sieć>/`) i własne wyniki
+(`benchmark-results/<sieć>/`), więc dane z różnych łańcuchów się nie mieszają.
 
 | Sieć | Chain ID | Warstwa | Explorer |
 |---|---|---|---|
+| `localhost` | 1337 | Anvil (Docker) | brak |
 | `sepolia` | 11155111 | L1 (Ethereum PoS) | https://sepolia.etherscan.io |
 | `baseSepolia` | 84532 | L2 (OP Stack, rozliczana na Sepolii) | https://sepolia.basescan.org |
+
+Pełny opis (klucze, faucety, deploy, matryce, nazewnictwo plików):
+[`docs/TESTNET.md`](docs/TESTNET.md).
 
 ### Konfiguracja
 
 1. Wygeneruj **nowy** klucz tylko do testnetu i zasil go z faucetu Sepolia
    (dla Base Sepolia przenieś ETH oficjalnym bridge'em albo użyj faucetu Base).
-   Backend odmawia podpisywania znanymi kluczami Anvila/Hardhata na sieci
-   publicznej, bo boty natychmiast przejmują środki wysłane na te adresy.
+   Backend odmawia podpisywania na sieci publicznej każdym z 20 znanych kont
+   Anvila/Hardhata (sprawdzany jest adres), bo boty natychmiast przejmują
+   środki wysłane na te adresy.
 2. W `.env` uzupełnij:
 
 ```dotenv
@@ -139,41 +149,53 @@ npm run deploy:sepolia               # albo: npm run deploy:base-sepolia
 .\start.ps1 -Network sepolia -SkipTests
 ```
 
+Skrypt deploy sprawdza chain id RPC względem `networks.json` i przerywa, jeśli
+saldo jest niższe od szacowanego kosztu wdrożenia. `start.ps1 -Network` ustawia
+sieć tylko na czas swojego działania i przywraca poprzednią wartość
+`AI_AUDIT_NETWORK` w powłoce.
+
+Na sieci publicznej każdy zapis podpisuje MetaMask zalogowanego portfela;
+podpisywanie kluczem operatora po stronie serwera działa tylko lokalnie.
 MetaMask zna Sepolię natywnie, więc aplikacja wywołuje tylko
 `wallet_switchEthereumChain`. Base Sepolia jest dodawana z publicznym RPC
 z profilu, a nigdy z `SEPOLIA_RPC_URL`, który może zawierać klucz API.
 
-### Matryca testowa na testnecie
+### Matryca transakcji
 
-`scripts/run_testnet_matrix.py` wysyła `registerModel` i `storeRecord`, każdą
+`scripts/run_tx_matrix.py` wysyła `registerModel` i `storeRecord`, każdą
 operację 50 razy (domyślnie), po jednej transakcji rozgrzewkowej, która nie
 wchodzi do statystyk. Transakcje idą sekwencyjnie: każda czeka na włączenie
 do bloku przed następną. Finalność śledzi osobny wątek, który odpytuje tagi
 `safe` i `finalized`, więc cały przebieg na Sepolii trwa mniej więcej czas
-wysyłki plus jedno okno finalności (~15 min), a nie 100 × 15 min.
+wysyłki plus jedno okno finalności (~15 min), a nie 100 × 15 min. Bez
+`--network` skrypt używa sieci rozwiązanej jak wszędzie indziej.
+`scripts/run_testnet_matrix.py` to przestarzały alias.
 
 ```powershell
-python scripts/run_testnet_matrix.py --network sepolia --dry-run
-python scripts/run_testnet_matrix.py --network sepolia `
+python scripts/run_tx_matrix.py --network sepolia --dry-run
+python scripts/run_tx_matrix.py --network sepolia `
     --network-nodes <N> --network-nodes-source "<źródło, data>"
-python scripts/run_testnet_matrix.py --network baseSepolia `
+python scripts/run_tx_matrix.py --network baseSepolia `
     --network-nodes 1 --network-nodes-source "single sequencer"
-python scripts/run_testnet_matrix.py --network localhost -n 3 --yes   # test lokalny
+python scripts/run_tx_matrix.py --network localhost -n 3 --yes   # test lokalny
+python scripts/run_training_matrix.py --network sepolia --sklearn-only
 ```
 
-Wyniki trafiają do `benchmark-results/testnet/` (UTF-8 z BOM, czytelne w Excelu):
+Wyniki trafiają do `benchmark-results/<sieć>/` (UTF-8 z BOM, czytelne
+w Excelu), a każda nazwa pliku zaczyna się od nazwy sieci:
 
-- `testnet_<sieć>_<run>_raw.csv`: wiersz na transakcję (gaz, cena, koszt
+- `<sieć>_tx_matrix_<run>_raw.csv`: wiersz na transakcję (gaz, cena, koszt
   z opłatą L1 na L2, nonce, blok, `inclusion_ms`, `safe_ms`, `finality_ms`,
   wykrycie reorgu);
-- `testnet_<sieć>_<run>_summary.csv`: wiersz na parę (operacja, metryka),
+- `<sieć>_tx_matrix_<run>_summary.csv`: wiersz na parę (operacja, metryka),
   z kolumnami n, średnia, SD (próbkowe), `mean_pm_sd` („średnia ± SD”),
-  mediana, P95 (interpolacja liniowa), min i max, oraz opisem sieci
-  (wersja klienta, peery węzła RPC, liczba węzłów sieci ze źródłem, średni
-  i medianowy czas bloku, opóźnienie `finalized`, warstwa, semantyka
-  finalności);
-- `testnet_matrix.csv`: podsumowania wszystkich udanych przebiegów
-  dopisywane do jednego pliku, wygodne do porównania L1 z L2.
+  mediana, P95 (interpolacja liniowa), min i max, `safe_source`, oraz opisem
+  sieci (wersja klienta, peery węzła RPC, liczba węzłów sieci ze źródłem,
+  średni czas bloku, opóźnienie `finalized`, warstwa, semantyka finalności);
+- `<sieć>_tx_matrix.csv`: podsumowania wszystkich kompletnych przebiegów na
+  tej sieci (przerwane przebiegi nie są dopisywane);
+- `<sieć>_training_matrix_<run>.csv` i `<sieć>_training_matrix.csv`: wyniki
+  matrycy treningowej z jednego przebiegu i zbiorczo (tylko udane wiersze).
 
 Uwagi metodologiczne:
 
@@ -182,7 +204,9 @@ Uwagi metodologiczne:
   Sepolii, 0,05 s na Base). `inclusion_block_s` to zgrubna wartość
   z timestampu bloku (rozdzielczość 1 s).
 - `finality_ms` ma rozdzielczość interwału odpytywania tagów (4 s). Na L2
-  `finalized` oznacza, że batch z blokiem jest sfinalizowany na L1.
+  `finalized` oznacza, że batch z blokiem jest sfinalizowany na L1. Gdy
+  provider nie obsługuje tagu `safe`, `safe_ms` jest wyprowadzane
+  z `finalized`, co odnotowuje kolumna `safe_source`.
 - Liczby węzłów całej sieci nie da się pobrać przez JSON-RPC, dlatego podaje
   się ją flagą `--network-nodes` razem ze źródłem. `rpc_peer_count` to liczba
   peerów samego węzła RPC; hostowani providerzy często jej nie udostępniają.
@@ -194,7 +218,7 @@ Uwagi metodologiczne:
 ```powershell
 npm test
 python -m unittest discover -s backend/tests
-python -m compileall backend frontend
+python -m compileall backend frontend scripts
 ```
 
 ## Licencja

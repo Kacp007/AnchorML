@@ -28,7 +28,7 @@ def render_automatic_audit_status() -> None:
         st.info("Confirm the automatic audit record in MetaMask.")
     elif tx_state.status == "error":
         st.session_state.pop(_PENDING_KEY, None)
-        st.error(f"Automatic audit transaction rejected: {tx_state.error}")
+        st.error(f"Automatic audit transaction rejected: {friendly_error(tx_state.error)}")
     elif tx_state.status == "success":
         try:
             receipt = complete_wallet_receipt(tx_state.tx_hash, key=_TX_KEY)

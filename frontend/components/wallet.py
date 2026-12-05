@@ -22,7 +22,7 @@ from streamlit_browser_web3 import WalletHandler, wallet_get
 from web3 import Web3
 
 from core.config import Config
-from core.wallet import WalletIdentity
+from core.wallet import WalletIdentity, resolve_wallet_transaction
 
 
 _AUTH_KEY = "wallet_auth"
@@ -172,7 +172,7 @@ def _network_request(handler: WalletHandler) -> None:
             st.session_state[_NETWORK_ADD_KEY] = True
             st.rerun()
         st.session_state.pop(_NETWORK_ADD_KEY, None)
-        st.error(f"MetaMask network request failed: {result}")
+        st.error(f"MetaMask network request failed: {Config.redact(result)}")
     else:
         handler.forget(request_key)
         st.session_state.pop(_NETWORK_ADD_KEY, None)
@@ -256,7 +256,7 @@ def _render_login(handler: WalletHandler) -> Optional[AuthContext]:
             elif status == "error":
                 handler.forget("siwe-login")
                 _clear_auth()
-                st.error(f"Wallet signature failed: {result}")
+                st.error(f"Wallet signature failed: {Config.redact(result)}")
             else:
                 try:
                     verified = _verify_challenge(challenge, result)
@@ -264,7 +264,9 @@ def _render_login(handler: WalletHandler) -> Optional[AuthContext]:
                 except Exception as exc:
                     handler.forget("siwe-login")
                     _clear_auth()
-                    st.error(f"Sign-in verification failed: {exc}")
+                    from components.ui import friendly_error
+
+                    st.error(f"Sign-in failed: {friendly_error(exc)}")
                     return None
 
                 st.session_state[_AUTH_KEY] = {
@@ -347,12 +349,21 @@ def normalize_wallet_transaction(tx: dict[str, Any]) -> dict[str, Any]:
         "from": Web3.to_checksum_address(tx["from"]),
         "to": Web3.to_checksum_address(tx["to"]),
         "data": _to_hex_data(tx.get("data", "0x")),
-        "chainId": hex(int(tx.get("chainId") or Config.CHAIN_ID)),
+        "chainId": hex(Config.CHAIN_ID),
     }
     value = tx.get("value") or 0
     if int(value) != 0:
         normalized["value"] = _hex_quantity(value)
     return normalized
+
+
+def _current_block() -> Optional[int]:
+    from components.ui import get_bc
+
+    try:
+        return int(get_bc().get_latest_block_number())
+    except Exception:
+        return None
 
 
 def begin_wallet_transaction(
@@ -362,6 +373,9 @@ def begin_wallet_transaction(
     st.session_state[_TX_META_PREFIX + key] = {
         "label": label or key.replace("-", " "),
         "prompted_at": time.perf_counter(),
+        # Only a transaction mined at or after this block can be the one the
+        # user is about to sign (see resolve_wallet_transaction).
+        "prompt_block": _current_block(),
     }
     st.session_state[_PENDING_OP_KEY] = {
         "key": key,
@@ -417,15 +431,6 @@ def _clear_wallet_tx(key: str, *, keep_meta: bool = False) -> dict[str, Any]:
     return st.session_state.pop(_TX_META_PREFIX + key, {})
 
 
-def _recover_mined_hash(tx: dict[str, Any]) -> Optional[str]:
-    try:
-        from components.ui import get_bc
-
-        return get_bc().find_sent_transaction(tx)
-    except Exception:
-        return None
-
-
 def _timings_for_receipt(receipt, meta: dict[str, Any], confirmed_at: float) -> dict[str, Any]:
     data = receipt.as_dict()
     prompted_at = meta.get("prompted_at")
@@ -458,25 +463,25 @@ def poll_wallet_transaction(key: str) -> WalletTxResult:
     if not tx:
         return WalletTxResult(status="idle")
 
+    from components.ui import get_bc
+
     status, result = context.handler.request(
         "eth_sendTransaction",
         [tx],
         key=f"tx:{key}",
     )
-    if status == "pending":
-        recovered = _recover_mined_hash(tx)
-        if recovered:
-            _clear_wallet_tx(key, keep_meta=True)
-            return WalletTxResult(status="success", tx_hash=recovered)
+    meta = st.session_state.get(_TX_META_PREFIX + key, {})
+    outcome = resolve_wallet_transaction(
+        status,
+        result,
+        tx,
+        meta.get("prompt_block"),
+        lambda sent, since: get_bc().find_sent_transaction(sent, since_block=since),
+    )
+    if outcome.status == "pending":
         return WalletTxResult(status="pending")
-
-    if status == "error":
-        recovered = _recover_mined_hash(tx)
-        if recovered:
-            _clear_wallet_tx(key, keep_meta=True)
-            return WalletTxResult(status="success", tx_hash=recovered)
+    if outcome.status == "error":
         _clear_wallet_tx(key)
-        return WalletTxResult(status="error", error=str(result))
-
+        return WalletTxResult(status="error", error=Config.redact(outcome.error))
     _clear_wallet_tx(key, keep_meta=True)
-    return WalletTxResult(status="success", tx_hash=str(result))
+    return WalletTxResult(status="success", tx_hash=outcome.tx_hash)

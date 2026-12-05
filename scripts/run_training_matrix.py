@@ -3,21 +3,28 @@
 
 Each row is a single blocking ``cli.py train`` call: the next job starts
 only after training, hashing, provenance, and ``registerModel`` have
-finished. Registration uses the local operator key (no MetaMask).
+finished. Registration uses the operator key of the selected network (no
+MetaMask): ``PRIVATE_KEY`` locally, ``TESTNET_PRIVATE_KEY`` on a testnet.
 
-Requires a running Anvil node with contracts deployed (``.\\start.ps1``).
+The network is resolved like everywhere else (``--network``, else
+``AI_AUDIT_NETWORK`` from the environment, else ``.env``, else localhost) and
+passed explicitly to every CLI call. It needs a reachable node and a
+deployment for that network (``.\\start.ps1`` or ``npm run deploy:sepolia``).
 
 Default (sklearn + Hugging Face, including DistilGPT-2)::
 
-    python scripts/run_training_matrix.py
+    python scripts/run_training_matrix.py --network localhost
 
-Sklearn only::
+Sklearn only, on Sepolia::
 
-    python scripts/run_training_matrix.py --sklearn-only
+    python scripts/run_training_matrix.py --network sepolia --sklearn-only
 
-Results (model ids, hashes, training time, gas) are written to
-``benchmark-results/training_matrix.json`` after every row. Inspect those
-models in the UI afterwards.
+Results go to ``benchmark-results/<network>/``:
+
+* ``<network>_training_matrix_<run>.csv``     every row of this run
+* ``<network>_training_matrix.csv``           rows trained in any run, appended
+* ``<network>_training_matrix_progress.json`` resumable state (skips models
+  already registered on that network)
 """
 
 from __future__ import annotations
@@ -36,15 +43,11 @@ from typing import Any, Dict, List, Optional, Sequence
 ROOT = Path(__file__).resolve().parents[1]
 BACKEND = ROOT / "backend"
 CLI = BACKEND / "cli.py"
-SUMMARY_PATH = ROOT / "benchmark-results" / "training_matrix.json"
+# Network-less progress file written before results were namespaced.
+LEGACY_PROGRESS_FILE = "training_matrix.json"
 
 if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
-
-ROOT = Path(__file__).resolve().parents[1]
-BACKEND = ROOT / "backend"
-CLI = BACKEND / "cli.py"
-SUMMARY_PATH = ROOT / "benchmark-results" / "training_matrix.json"
 
 # Sklearn + one C-contrast, then Hugging Face (Fast, small samples).
 MATRIX: List[Dict[str, Any]] = [
@@ -195,7 +198,7 @@ def _cli_env() -> Dict[str, str]:
 
 
 def _run_cli(args: Sequence[str], *, check: bool = True, stream: bool = False) -> subprocess.CompletedProcess:
-    command = [sys.executable, str(CLI), *args]
+    command = _cli_command(args)
     if not stream:
         return subprocess.run(
             command,
@@ -243,9 +246,15 @@ def _train_command(run: Dict[str, Any], *, register: bool) -> List[str]:
     return command
 
 
+_NETWORK: Optional[str] = None  # set once in main(); passed to every CLI call
+
+
+def _cli_command(args: Sequence[str]) -> List[str]:
+    return [sys.executable, str(CLI), "--network", str(_NETWORK), *args]
+
+
 def _format_cli(args: Sequence[str]) -> str:
-    rendered = [sys.executable, str(CLI), *args]
-    return subprocess.list2cmdline(rendered)
+    return subprocess.list2cmdline(_cli_command(args))
 
 
 def _listed_models() -> Dict[str, int]:
@@ -254,8 +263,8 @@ def _listed_models() -> Dict[str, int]:
         result = _run_cli(["list-models"], check=True)
     except subprocess.CalledProcessError as exc:
         raise SystemExit(
-            "Could not list registered models. Is Anvil running and are the "
-            f"contracts deployed?\n{exc.stderr or exc.stdout}"
+            f"Could not list registered models on {_NETWORK}. Is the node "
+            f"reachable and are the contracts deployed?\n{exc.stderr or exc.stdout}"
         ) from exc
     found: Dict[str, int] = {}
     for match in _MODEL_LINE.finditer(result.stdout):
@@ -340,26 +349,28 @@ def _select_runs(args: argparse.Namespace) -> List[Dict[str, Any]]:
     return selected
 
 
-def _load_summary() -> Dict[str, Any]:
-    if SUMMARY_PATH.exists():
+def _load_summary(results) -> Dict[str, Any]:
+    for path in (results.training_matrix_progress(), results.legacy(LEGACY_PROGRESS_FILE)):
+        if path is None or not path.exists():
+            continue
         try:
-            return json.loads(SUMMARY_PATH.read_text(encoding="utf-8"))
+            return json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
-            pass
+            continue
     return {
         "schema_version": "1",
+        "network": results.network,
         "dataset": "imdb",
         "runs": {},
     }
 
 
-def _save_summary(payload: Dict[str, Any]) -> None:
-    SUMMARY_PATH.parent.mkdir(parents=True, exist_ok=True)
+def _save_summary(results, payload: Dict[str, Any]) -> None:
+    path = results.training_matrix_progress()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload["network"] = results.network
     payload["updated_at"] = datetime.now(timezone.utc).isoformat()
-    SUMMARY_PATH.write_text(
-        json.dumps(payload, indent=2, sort_keys=True),
-        encoding="utf-8",
-    )
+    path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
 
 
 def _print_run_metrics(record: Dict[str, Any]) -> None:
@@ -387,8 +398,16 @@ def _print_summary_table(payload: Dict[str, Any]) -> None:
 
 
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
+    from core.networks import PROFILES
+
     parser = argparse.ArgumentParser(
         description="Train and register the evaluation matrix through backend/cli.py",
+    )
+    parser.add_argument(
+        "--network",
+        choices=list(PROFILES),
+        default=None,
+        help="Chain to register on (default: AI_AUDIT_NETWORK, else localhost).",
     )
     parser.add_argument(
         "--only",
@@ -426,10 +445,19 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    global _NETWORK
+    from core.config import activate_network
+    from training import matrix_report
+
     args = parse_args(argv)
+    ctx = activate_network(args.network)
+    _NETWORK = ctx.network
+    results = ctx.results
+    run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     runs = _select_runs(args)
     register = not args.no_register
 
+    print(ctx.describe())
     print(f"{len(runs)} run(s) selected: {', '.join(run['id'] for run in runs)}")
     print("Jobs run one after another; the next starts only after train + "
           "registerModel have both finished.")
@@ -440,8 +468,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 0
 
     existing = _listed_models() if register and not args.force else {}
-    summary = _load_summary()
+    summary = _load_summary(results)
     failures = 0
+    csv_rows: List[Dict[str, Any]] = []
+
+    def save(record: Dict[str, Any]) -> None:
+        summary["runs"][record["id"]] = record
+        _save_summary(results, summary)
+        finished = datetime.now(timezone.utc).isoformat()
+        csv_rows.append(matrix_report.csv_row(run_id, ctx, record, finished))
+        matrix_report.write_run(results, run_id, csv_rows)
 
     for index, run in enumerate(runs, start=1):
         key = f"{run['model_name']}@1.0.0"
@@ -449,13 +485,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
               f"n={run['max_samples']}  {run['why']}")
         if not args.force and key in existing:
             print(f"    skip: already registered as model #{existing[key]}")
-            summary["runs"][run["id"]] = {
+            save({
                 **run,
                 "status": "skipped",
                 "model_id": existing[key],
                 "model_version": "1.0.0",
-            }
-            _save_summary(summary)
+            })
             continue
 
         command = _train_command(run, register=register)
@@ -467,13 +502,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             failures += 1
             combined = (exc.stdout or "") + (exc.stderr or "")
             print(combined[-4000:] if combined else f"    CLI exited {exc.returncode}")
-            summary["runs"][run["id"]] = {
+            save({
                 **run,
                 "status": "failed",
                 "returncode": exc.returncode,
                 "model_version": "1.0.0",
-            }
-            _save_summary(summary)
+            })
             if args.fail_fast:
                 break
             continue
@@ -498,12 +532,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if record.get("model_id") is not None:
             existing[key] = record["model_id"]
         record = _attach_persisted_metrics(record)
-        summary["runs"][run["id"]] = record
-        _save_summary(summary)
+        save(record)
         _print_run_metrics(record)
 
     _print_summary_table(summary)
-    print(f"\nSummary written to {SUMMARY_PATH}")
+    cumulative = matrix_report.append_completed(results, csv_rows)
+    print(f"\nRun CSV:     {results.training_matrix_run(run_id)}")
+    print(f"Cumulative:  {cumulative or 'not updated (nothing trained in this run)'}")
+    print(f"Progress:    {results.training_matrix_progress()}")
     print("Open Inspect in the UI and select each model_id to review gas and latency.")
     if failures:
         print(f"{failures} run(s) failed.")

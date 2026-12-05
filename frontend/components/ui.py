@@ -119,11 +119,25 @@ def get_bc(wallet=None):
     return _get_bc_for_wallet(wallet or get_active_wallet())
 
 
+def server_signing_allowed() -> bool:
+    """Whether the UI may sign with the server's operator key.
+
+    Only on the local dev chain. On a public network the operator key holds
+    real (testnet) ETH and ``msg.sender`` would not be the signed-in wallet,
+    so the UI never builds that signer there.
+    """
+    from core.config import Config
+
+    return not Config.IS_PUBLIC_NETWORK
+
+
 @st.cache_resource(show_spinner=False)
 def get_operator_bc():
-    """Server signer used only by repeatable multi-transaction benchmarks."""
+    """Local operator signer (Anvil account #0) for the UI benchmark only."""
     from core.blockchain import BlockchainService
 
+    if not server_signing_allowed():
+        raise RuntimeError("Server-side signing is disabled on public networks.")
     return BlockchainService()
 
 
@@ -254,14 +268,25 @@ def has_gpu() -> bool:
         return False
 
 
-def friendly_error(e: Exception) -> str:
-    """Turn common low-level errors into actionable messages."""
-    msg = str(e)
-    if "AccessControlUnauthorizedAccount" in msg:
+def friendly_error(e: object) -> str:
+    """Turn common low-level errors into actionable, secret-free messages.
+
+    Everything returned here is shown to the user, so it always passes
+    through the context's redaction (RPC URL keys, private keys, API keys).
+    """
+    from core.config import Config
+    from core.context import DeploymentError
+
+    msg = Config.redact(e)
+    if "AccessControlUnauthorizedAccount" in msg or "AuditorRoleRequired" in msg:
         return (
             "The active wallet does not have the required on-chain role. "
-            "Use the RBAC Demo page to grant it from the Admin wallet."
+            "Use the Access control page to grant it from the Admin wallet."
         )
+    if isinstance(e, DeploymentError):
+        return msg
+    if "would revert" in msg:
+        return f"The blockchain would reject this transaction, so it was not sent. {msg}"
     if "execution reverted" in msg or "Internal error" in msg:
         return (
             "The blockchain rejected the request -- most likely the ID does "
@@ -279,12 +304,11 @@ def node_start_hint() -> str:
     if Config.IS_PUBLIC_NETWORK:
         return (
             f"Check `{Config.PROFILE.rpc_env}` in .env and that the contracts "
-            f"are deployed (`npx hardhat run scripts/deploy.js --network "
-            f"{Config.NETWORK}`)."
+            f"are deployed (`{Config.PROFILE.deploy_command}`)."
         )
     return (
         "Start it with `docker compose up -d anvil` and deploy the contracts "
-        "(`npx hardhat run scripts/deploy.js --network localhost`)."
+        f"(`{Config.PROFILE.deploy_command}`)."
     )
 
 
@@ -380,11 +404,12 @@ def sidebar_status() -> None:
         try:
             bc = get_bc()
             connected = bc.is_connected
-        except Exception:
-            connected = False
-            bc = None
+        except Exception as exc:
+            st.error("Unavailable")
+            st.caption(friendly_error(exc))
+            return
 
-        if not connected or bc is None:
+        if not connected:
             st.error("Disconnected")
             st.caption(node_start_hint())
             return

@@ -188,10 +188,10 @@ def _artifact_source(model) -> str:
 
 
 def _local_sklearn_path(model) -> Optional[Path]:
-    models_dir = Path(Config.MODELS_DIR)
+    """The active network's local artifact for *model* (namespaced first)."""
     candidates = [
         path
-        for path in models_dir.glob(f"{model.model_name}_v{model.model_version}*")
+        for path in Config.CONTEXT.state.models.glob(f"{model.model_name}_v{model.model_version}*")
         if path.suffix == ".joblib"
     ]
     return candidates[0] if candidates else None
@@ -808,7 +808,7 @@ def _render_tampering(model) -> None:
                         text_column, label_column,
                     )
                 except Exception as exc:
-                    st.caption(f"Could not evaluate accuracy: {exc}")
+                    st.caption(f"Could not evaluate accuracy: {friendly_error(exc)}")
             status.update(label="Attack simulated", state="complete", expanded=False)
 
         on_chain_hash = normalize_hash(model.model_hash)

@@ -1,16 +1,34 @@
 """
 Network profiles: the chains the backend, deploy script and benchmarks know.
 
-Profile keys match the Hardhat network names in ``hardhat.config.js`` so one
-value (``AI_AUDIT_NETWORK``) selects the same chain on both sides.
+Profiles are read from ``networks.json`` at the repository root, the single
+network definition that ``hardhat.config.js`` and ``start.ps1`` read too.
+Adding a network is one edit there.
 """
 
 from __future__ import annotations
 
+import json
 from dataclasses import asdict, dataclass
-from typing import Dict, Optional
+from enum import Enum
+from pathlib import Path
+from typing import Dict, Mapping, Optional
 
 DEFAULT_NETWORK = "localhost"
+NETWORKS_FILE = Path(__file__).resolve().parents[2] / "networks.json"
+
+
+class FinalityMode(str, Enum):
+    """How a network reports finality.
+
+    ``TAG``: poll the node's ``safe`` / ``finalized`` block tags.
+    ``INSTANT``: a dev node with no consensus. Anvil derives the tags from a
+    fixed depth, so they never advance under automine; finality equals
+    inclusion there.
+    """
+
+    TAG = "tag"
+    INSTANT = "instant"
 
 
 @dataclass(frozen=True)
@@ -21,25 +39,25 @@ class NetworkProfile:
     layer: str  # "L1" or "L2"
     stack: str  # consensus / rollup stack, for the benchmark description
     is_public: bool
-    rpc_env: str  # env var holding this network's (possibly keyed) RPC URL
+    rpc_env: str  # setting holding this network's (possibly keyed) RPC URL
     default_rpc_url: str
     # RPC URL safe to hand to MetaMask. Never the keyed provider URL.
     public_rpc_url: str
     explorer_url: str = ""
     settlement: str = ""  # L1 a rollup settles to
     finality_semantics: str = ""
-    # "tag": poll the node's safe/finalized block tags. "instant": a dev node
-    # with no consensus (Anvil derives the tags from a fixed depth, so they
-    # never advance under automine); finality equals inclusion there.
-    finality_mode: str = "tag"
+    finality_mode: FinalityMode = FinalityMode.TAG
     receipt_poll_s: float = 0.25
     finality_poll_s: float = 4.0
-    # How far back (in seconds) to look for a wallet tx after an iframe replay.
-    recovery_lookback_s: int = 600
-    nominal_block_time_s: float = 12.0
 
     def as_dict(self) -> Dict:
-        return asdict(self)
+        data = asdict(self)
+        data["finality_mode"] = self.finality_mode.value
+        return data
+
+    @property
+    def deploy_command(self) -> str:
+        return f"npx hardhat run scripts/deploy.js --network {self.key}"
 
     def explorer_tx_url(self, tx_hash: str) -> Optional[str]:
         if not self.explorer_url or not tx_hash:
@@ -53,98 +71,73 @@ class NetworkProfile:
         return f"{self.explorer_url.rstrip('/')}/address/{address}"
 
 
-PROFILES: Dict[str, NetworkProfile] = {
-    "localhost": NetworkProfile(
-        key="localhost",
-        display_name="AI Audit Anvil",
-        chain_id=1337,
-        layer="L1",
-        stack="anvil (local dev node, automine)",
-        is_public=False,
-        rpc_env="RPC_URL",
-        default_rpc_url="http://127.0.0.1:8545",
-        public_rpc_url="http://127.0.0.1:8545",
-        finality_semantics="dev node, no consensus: final on inclusion",
-        finality_mode="instant",
-        receipt_poll_s=0.05,
-        finality_poll_s=0.5,
-        recovery_lookback_s=600,
-        nominal_block_time_s=1.0,
-    ),
-    "sepolia": NetworkProfile(
-        key="sepolia",
-        display_name="Sepolia",
-        chain_id=11155111,
-        layer="L1",
-        stack="ethereum-pos (Casper FFG + LMD-GHOST)",
-        is_public=True,
-        rpc_env="SEPOLIA_RPC_URL",
-        default_rpc_url="https://ethereum-sepolia-rpc.publicnode.com",
-        public_rpc_url="https://ethereum-sepolia-rpc.publicnode.com",
-        explorer_url="https://sepolia.etherscan.io",
-        finality_semantics="L1 PoS: finalized checkpoint (~2 epochs)",
-        receipt_poll_s=0.25,
-        finality_poll_s=4.0,
-        recovery_lookback_s=600,
-        nominal_block_time_s=12.0,
-    ),
-    "baseSepolia": NetworkProfile(
-        key="baseSepolia",
-        display_name="Base Sepolia",
-        chain_id=84532,
-        layer="L2",
-        stack="op-stack (optimistic rollup, single sequencer)",
-        is_public=True,
-        rpc_env="BASE_SEPOLIA_RPC_URL",
-        default_rpc_url="https://sepolia.base.org",
-        public_rpc_url="https://sepolia.base.org",
-        explorer_url="https://sepolia.basescan.org",
-        settlement="sepolia",
-        finality_semantics="L2: block derived from an L1 batch that is finalized on Sepolia",
-        receipt_poll_s=0.05,
-        finality_poll_s=4.0,
-        recovery_lookback_s=600,
-        nominal_block_time_s=2.0,
-    ),
+_PROFILE_FIELDS = {
+    "display_name", "chain_id", "layer", "stack", "is_public", "rpc_env",
+    "default_rpc_url", "public_rpc_url", "explorer_url", "settlement",
+    "finality_semantics", "finality_mode", "receipt_poll_s", "finality_poll_s",
 }
 
-# Well-known dev keys (Hardhat/Anvil accounts #0-#2). Anything sent to them on
-# a public chain is swept by bots within seconds.
-WELL_KNOWN_DEV_KEYS = frozenset(
-    k.lower()
-    for k in (
-        "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
-        "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d",
-        "0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a",
+
+def load_profiles(path: Path = NETWORKS_FILE) -> Dict[str, NetworkProfile]:
+    """Read the shared network definition file."""
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    profiles = {}
+    for key, raw in data["networks"].items():
+        fields = {k: v for k, v in raw.items() if k in _PROFILE_FIELDS}
+        fields["finality_mode"] = FinalityMode(fields.get("finality_mode", "tag"))
+        profiles[key] = NetworkProfile(key=key, **fields)
+    return profiles
+
+
+PROFILES: Dict[str, NetworkProfile] = load_profiles()
+
+# The first 20 accounts of the public Hardhat/Anvil test mnemonic
+# ("test test ... junk", m/44'/60'/0'/0/i). Their keys are published, so
+# anything sent to them on a public chain is swept by bots within seconds.
+# Kept as addresses so no key material is listed here.
+WELL_KNOWN_DEV_ADDRESSES = frozenset(
+    a.lower()
+    for a in (
+        "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
+        "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+        "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+        "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
+        "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65",
+        "0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc",
+        "0x976EA74026E726554dB657fA54763abd0C3a0aa9",
+        "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955",
+        "0x23618e81E3f5cdF7f54C3d65f7FBc0aBf5B21E8f",
+        "0xa0Ee7A142d267C1f36714E4a8F75612F20a79720",
+        "0xBcd4042DE499D14e55001CcbB24a551F3b954096",
+        "0x71bE63f3384f5fb98995898A86B02Fb2426c5788",
+        "0xFABB0ac9d68B0B445fB7357272Ff202C5651694a",
+        "0x1CBd3b2770909D4e10f157cABC84C7264073C9Ec",
+        "0xdF3e18d64BC6A983f673Ab319CCaE4f1a57C7097",
+        "0xcd3B766CCDd6AE721141F452C550Ca635964ce71",
+        "0x2546BcD3c84621e976D8185a91A922aE77ECEc30",
+        "0xbDA5747bFD65F08deb54cb465eB87D40e51B197E",
+        "0xdD2FD4581271e230360230F9337D5c0430Bf44C0",
+        "0x8626f6940E2eb28930eFb4CeF49B2d1F2C9C1199",
     )
 )
 
 
-def get_profile(key: Optional[str]) -> NetworkProfile:
+def get_profile(
+    key: Optional[str], profiles: Mapping[str, NetworkProfile] = PROFILES
+) -> NetworkProfile:
     name = (key or DEFAULT_NETWORK).strip()
-    if name in PROFILES:
-        return PROFILES[name]
+    if name in profiles:
+        return profiles[name]
     # Accept a few spellings (base-sepolia, BASE_SEPOLIA).
     norm = name.replace("-", "").replace("_", "").lower()
-    for k, profile in PROFILES.items():
+    for k, profile in profiles.items():
         if k.lower() == norm:
             return profile
     raise ValueError(
-        f"Unknown network {name!r}. Known networks: {', '.join(PROFILES)}"
+        f"Unknown network {name!r}. Known networks: {', '.join(profiles)}"
     )
 
 
-def profile_for_chain_id(chain_id: int) -> Optional[NetworkProfile]:
-    for profile in PROFILES.values():
-        if profile.chain_id == int(chain_id):
-            return profile
-    return None
+def is_well_known_dev_address(address: Optional[str]) -> bool:
+    return bool(address) and str(address).lower() in WELL_KNOWN_DEV_ADDRESSES
 
-
-def is_well_known_dev_key(private_key: Optional[str]) -> bool:
-    if not private_key:
-        return False
-    key = private_key.strip().lower()
-    if not key.startswith("0x"):
-        key = "0x" + key
-    return key in WELL_KNOWN_DEV_KEYS

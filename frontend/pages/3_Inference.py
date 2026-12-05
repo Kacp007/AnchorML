@@ -1,7 +1,5 @@
 """Inference -- send a query to AI and store the hash on-chain."""
 
-from pathlib import Path
-
 import bootstrap  # noqa: F401  -- sets sys.path (backend + frontend)
 
 import streamlit as st
@@ -40,7 +38,7 @@ def _identify_local_model(artifact_name: str, fingerprint: tuple):  # noqa: ARG0
     registered model or it does not. *fingerprint* only participates in the
     cache key, so retraining under the same name invalidates the lookup.
     """
-    digest = sha256_path(Path(Config.MODELS_DIR) / artifact_name)
+    digest = sha256_path(Config.CONTEXT.state.models.resolve(artifact_name))
     match = get_bc().find_model_by_hash(digest)
     if match is None:
         return digest, None, ""
@@ -67,7 +65,7 @@ def _submit_inference_record(result, model_id: int) -> None:
 
 def _artifact_fingerprint(artifact_name: str) -> tuple:
     """Cheap change detector for a model file or directory."""
-    path = Path(Config.MODELS_DIR) / artifact_name
+    path = Config.CONTEXT.state.models.resolve(artifact_name)
     if path.is_dir():
         stats = sorted(
             (p.stat().st_mtime_ns, p.stat().st_size) for p in path.rglob("*") if p.is_file()
@@ -183,7 +181,7 @@ if backend == "local" and local_model_path:
                 f"will be an unverified claim."
             )
     except Exception as exc:
-        st.caption(f"Could not check this artifact against the registry: {exc}")
+        st.caption(f"Could not check this artifact against the registry: {friendly_error(exc)}")
 elif backend in ("huggingface", "openai"):
     st.info(
         "This backend runs a model hosted elsewhere, so nothing about it can "

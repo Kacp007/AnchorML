@@ -10,10 +10,33 @@ if (fs.existsSync(ENV_FILE)) {
   process.loadEnvFile(ENV_FILE);
 }
 
-// Public testnets. configVariable() is resolved lazily, so local work needs
-// none of these. Values come from the environment / .env or from the Hardhat
-// keystore: `npx hardhat keystore set TESTNET_PRIVATE_KEY`.
-// Network names match the Python profiles in backend/core/networks.py.
+// networks.json is the single network definition shared with the Python
+// backend (backend/core/networks.py), so adding a chain means one entry there.
+// Public networks use configVariable(), which is resolved lazily: local work
+// needs none of their settings. Values come from the environment / .env or
+// from the Hardhat keystore: `npx hardhat keystore set TESTNET_PRIVATE_KEY`.
+const NETWORKS_FILE = fileURLToPath(new URL("networks.json", import.meta.url));
+const NETWORK_DEFS = JSON.parse(fs.readFileSync(NETWORKS_FILE, "utf8")).networks;
+
+function hardhatNetwork(def) {
+  if (!def.is_public) {
+    // The dev node: an unset RPC URL falls back to the default, and Hardhat's
+    // built-in unlocked accounts sign (the node is Anvil).
+    return {
+      type: "http",
+      chainId: def.chain_id,
+      url: process.env[def.rpc_env] || def.default_rpc_url
+    };
+  }
+  return {
+    type: "http",
+    chainType: def.hardhat_chain_type,
+    chainId: def.chain_id,
+    url: configVariable(def.rpc_env),
+    accounts: [configVariable("TESTNET_PRIVATE_KEY")]
+  };
+}
+
 export default defineConfig({
   plugins: [hardhatToolboxMochaEthers],
   solidity: {
@@ -39,23 +62,8 @@ export default defineConfig({
       chainType: "l1",
       chainId: 1337
     },
-    localhost: {
-      type: "http",
-      url: "http://127.0.0.1:8545"
-    },
-    sepolia: {
-      type: "http",
-      chainType: "l1",
-      chainId: 11155111,
-      url: configVariable("SEPOLIA_RPC_URL"),
-      accounts: [configVariable("TESTNET_PRIVATE_KEY")]
-    },
-    baseSepolia: {
-      type: "http",
-      chainType: "op",
-      chainId: 84532,
-      url: configVariable("BASE_SEPOLIA_RPC_URL"),
-      accounts: [configVariable("TESTNET_PRIVATE_KEY")]
-    }
+    ...Object.fromEntries(
+      Object.entries(NETWORK_DEFS).map(([name, def]) => [name, hardhatNetwork(def)])
+    )
   }
 });
