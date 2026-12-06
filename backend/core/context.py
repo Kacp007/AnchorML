@@ -260,14 +260,28 @@ class ResultsNaming:
     def _file(self, stem: str) -> Path:
         return self.directory / f"{self.network}_{stem}"
 
+    # Measurement scenarios (backend/scenarios): per-run files and a
+    # cumulative file of complete runs.
+    def scenario_raw(self, scenario: str, run_id: str) -> Path:
+        return self._file(f"{scenario}_{run_id}_raw.csv")
+
+    def scenario_repetitions(self, scenario: str, run_id: str) -> Path:
+        return self._file(f"{scenario}_{run_id}_repetitions.csv")
+
+    def scenario_summary(self, scenario: str, run_id: str) -> Path:
+        return self._file(f"{scenario}_{run_id}_summary.csv")
+
+    def scenario_cumulative(self, scenario: str) -> Path:
+        return self._file(f"{scenario}.csv")
+
     def tx_matrix_raw(self, run_id: str) -> Path:
-        return self._file(f"tx_matrix_{run_id}_raw.csv")
+        return self.scenario_raw("tx_matrix", run_id)
 
     def tx_matrix_summary(self, run_id: str) -> Path:
-        return self._file(f"tx_matrix_{run_id}_summary.csv")
+        return self.scenario_summary("tx_matrix", run_id)
 
     def tx_matrix_cumulative(self) -> Path:
-        return self._file("tx_matrix.csv")
+        return self.scenario_cumulative("tx_matrix")
 
     def training_matrix_run(self, run_id: str) -> Path:
         return self._file(f"training_matrix_{run_id}.csv")
