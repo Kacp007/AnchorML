@@ -863,7 +863,12 @@ class BlockchainService:
                 "receipt": info}
 
     def batch_id_from_last_receipt(self) -> int:
-        return self._event_id(self.inference, "BatchRootStored", "batchId", "batchCount")
+        return self.batch_id_from_receipt(self._last_receipt)
+
+    def batch_id_from_receipt(self, receipt: Any) -> int:
+        """The batch id a ``storeBatchRoot`` receipt reports (sent via ``sign_and_submit``)."""
+        return self._event_id(self.inference, "BatchRootStored", "batchId", "batchCount",
+                              receipt=receipt)
 
     def get_batch(self, batch_id: int) -> BatchRecord:
         raw = self.inference.functions.getBatch(batch_id).call()
@@ -1016,13 +1021,16 @@ class BlockchainService:
     # Utilities
     # ------------------------------------------------------------------
 
-    def _event_id(self, contract, event_name: str, arg_name: str, fallback_counter: str) -> int:
-        """Resolve a new record id from the just-mined receipt's event log.
+    def _event_id(self, contract, event_name: str, arg_name: str, fallback_counter: str,
+                  receipt: Any = None) -> int:
+        """Resolve a new record id from a mined receipt's event log.
 
-        Falls back to reading the on-chain counter if the log cannot be
-        decoded (keeps behaviour robust across ABI variations).
+        The receipt defaults to the last one this service waited for. Falls
+        back to reading the on-chain counter if the log cannot be decoded
+        (keeps behaviour robust across ABI variations).
         """
-        receipt = self._last_receipt
+        if receipt is None:
+            receipt = self._last_receipt
         if receipt is not None:
             try:
                 logs = contract.events[event_name]().process_receipt(receipt, errors=DISCARD)

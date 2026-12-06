@@ -12,9 +12,12 @@ import tempfile
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from eth_abi import decode as abi_decode
+from eth_abi import encode as abi_encode
 from web3 import Web3
 from web3.providers.base import BaseProvider
 
+import merkle
 from core.context import resolve_context
 
 ADDRESSES = {
@@ -202,3 +205,118 @@ def receipt(tx_hash: str, *, block: int = 101, gas_used: int = 40_000,
 
 def fake_web3(provider: FakeProvider) -> Web3:
     return Web3(provider)
+
+
+def selector(signature: str) -> str:
+    return "0x" + Web3.keccak(text=signature)[:4].hex()
+
+
+def error_string(reason: str) -> str:
+    """Revert data of ``require(..., reason)``."""
+    return selector("Error(string)") + abi_encode(["string"], [reason]).hex()
+
+
+BATCH_ROOT_TOPIC = "0x" + Web3.keccak(
+    text="BatchRootStored(uint256,address,uint256,bytes32,uint256,uint256)").hex().removeprefix("0x")
+
+
+def batch_root_log(tx_hash: str, *, batch_id: int = 5, model_id: int = 9,
+                   root: str = "0x" + "11" * 32, count: int = 4, block: int = 101,
+                   submitter: str = "0x" + "ab" * 20) -> Dict[str, Any]:
+    """The ``BatchRootStored`` log of a receipt."""
+    return {
+        "address": ADDRESSES["InferenceStore"], "blockNumber": hex(block),
+        "blockHash": "0x" + f"{block:064x}", "transactionHash": tx_hash,
+        "transactionIndex": "0x0", "logIndex": "0x0", "removed": False,
+        "topics": [BATCH_ROOT_TOPIC, "0x" + f"{batch_id:064x}",
+                   "0x" + "00" * 12 + submitter.removeprefix("0x"), "0x" + f"{model_id:064x}"],
+        "data": "0x" + abi_encode(["bytes32", "uint256", "uint256"],
+                                  [merkle.to_bytes32(root), count, 1_700_000_000]).hex(),
+    }
+
+
+class FakeBatchStore:
+    """``InferenceStore``'s batch functions on a :class:`FakeProvider`.
+
+    Every ``storeBatchRoot`` sent is anchored and mined at once (its receipt
+    carries the event). ``getBatch``, ``batchCount`` and ``verifyBatchRecord``
+    answer from what was anchored; the proof check uses ``merkle.py`` in place
+    of OpenZeppelin's ``MerkleProof`` (the contract itself is tested in Hardhat).
+    """
+
+    STORE = selector("storeBatchRoot(bytes32,uint256,uint256)")
+    GET = selector("getBatch(uint256)")
+    COUNT = selector("batchCount()")
+    VERIFY = selector("verifyBatchRecord(uint256,uint256,bytes32,bytes32,bytes32[])")
+
+    def __init__(self, provider: FakeProvider, *, submitter: str = "0x" + "ab" * 20):
+        self.provider = provider
+        self.submitter = submitter
+        # batch id -> (model id, root bytes, count)
+        self.batches: Dict[int, tuple] = {}
+        # Set to an rpc_error(...) to make eth_sendRawTransaction fail.
+        self.send_error: Optional[Dict[str, Any]] = None
+        # Mine the next roots with status 0.
+        self.revert = False
+        self._estimated: Optional[tuple] = None
+        provider.handlers.update({
+            "eth_estimateGas": self._estimate,
+            "eth_sendRawTransaction": self._send,
+            "eth_call": self._call,
+        })
+
+    @staticmethod
+    def _data(params: list) -> str:
+        return params[0].get("data") or params[0].get("input") or "0x"
+
+    def _estimate(self, params: list) -> Any:
+        data = self._data(params)
+        if data.startswith(self.STORE):
+            self._estimated = abi_decode(["bytes32", "uint256", "uint256"], bytes.fromhex(data[10:]))
+        return hex(150_000)
+
+    def _send(self, params: list) -> Any:
+        if self.send_error is not None:
+            return self.send_error
+        tx_hash = "0x" + f"{len(self.provider.sent) + 1:064x}"
+        self.provider.sent.append(tx_hash)
+        root, count, model_id = self._estimated
+        block = self.provider.block_number + 1
+        if self.revert:
+            self.provider.receipts[tx_hash] = receipt(tx_hash, block=block, status=0)
+            return tx_hash
+        batch_id = len(self.batches) + 1
+        self.batches[batch_id] = (model_id, root, count)
+        self.provider.receipts[tx_hash] = receipt(
+            tx_hash, block=block, gas_used=151_879,
+            logs=[batch_root_log(tx_hash, batch_id=batch_id, model_id=model_id,
+                                 root="0x" + root.hex(), count=count, block=block,
+                                 submitter=self.submitter)])
+        return tx_hash
+
+    def _invalid_batch(self) -> Dict[str, Any]:
+        return rpc_error("execution reverted: Invalid batch ID", error_string("Invalid batch ID"))
+
+    def _call(self, params: list) -> Any:
+        data = self._data(params)
+        args = bytes.fromhex(data[10:])
+        if data.startswith(self.COUNT):
+            return "0x" + abi_encode(["uint256"], [len(self.batches)]).hex()
+        if data.startswith(self.GET):
+            (batch_id,) = abi_decode(["uint256"], args)
+            if batch_id not in self.batches:
+                return self._invalid_batch()
+            model_id, root, count = self.batches[batch_id]
+            return "0x" + abi_encode(
+                ["address", "uint64", "uint256", "bytes32", "uint256"],
+                [self.submitter, 1_700_000_000, model_id, root, count]).hex()
+        if data.startswith(self.VERIFY):
+            batch_id, index, input_hash, output_hash, proof = abi_decode(
+                ["uint256", "uint256", "bytes32", "bytes32", "bytes32[]"], args)
+            if batch_id not in self.batches:
+                return self._invalid_batch()
+            model_id, root, count = self.batches[batch_id]
+            ok = index < count and merkle.verify(
+                root, merkle.leaf_hash(model_id, index, input_hash, output_hash), proof)
+            return "0x" + abi_encode(["bool"], [ok]).hex()
+        raise NotImplementedError(f"eth_call {data[:10]}")

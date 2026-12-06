@@ -241,6 +241,9 @@ class StatePaths:
     manifests: StateDir
     training_params: StateDir
     benchmark_results: StateDir
+    # Batch files (leaves of anchored Merkle batches); newer than per-network
+    # state, so there is never a legacy flat folder to read.
+    batches: StateDir
 
 
 @dataclass(frozen=True)
@@ -426,14 +429,15 @@ def resolve_context(
 
     legacy = profile.has_legacy_state
 
-    def state(setting: str, default: str) -> StateDir:
-        return StateDir(_base_dir(root, settings, setting, default), profile.key, legacy)
+    def state(setting: str, default: str, legacy_fallback: bool = legacy) -> StateDir:
+        return StateDir(_base_dir(root, settings, setting, default), profile.key, legacy_fallback)
 
     state_paths = StatePaths(
         models=state("MODELS_DIR", "models"),
         manifests=state("MANIFESTS_DIR", "manifests"),
         training_params=state("TRAINING_PARAMS_DIR", "training-params"),
         benchmark_results=state("BENCHMARK_RESULTS_DIR", "benchmark-results"),
+        batches=state("BATCHES_DIR", "batches", legacy_fallback=False),
     )
     results = ResultsNaming(
         profile.key,

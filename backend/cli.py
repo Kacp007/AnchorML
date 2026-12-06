@@ -9,10 +9,13 @@ import logging
 import sys
 
 import click
+from web3.exceptions import ContractLogicError
 
+from batches import load_batch, verify_batched_record
 from core.blockchain import BlockchainService
-from core.config import activate_network, install_log_redaction
+from core.config import Config, activate_network, install_log_redaction
 from core.formatting import format_accuracy, format_timestamp
+from core.hashing import sha256_text
 from core.networks import PROFILES
 from inference import InferenceService
 from training import TrainingService, list_trainers, get_trainer_class
@@ -181,6 +184,53 @@ def verify(record_id, input_text, output_text):
     else:
         click.echo("FAILED -- hashes do NOT match. Possible tampering detected.")
     sys.exit(0 if ok else 1)
+
+
+# ------------------------------------------------------------------
+# verify-proof
+# ------------------------------------------------------------------
+def _record_hash(text, digest, what: str) -> str:
+    if (text is None) == (digest is None):
+        raise click.UsageError(f"Give exactly one of --{what}-text and --{what}-hash.")
+    return sha256_text(text) if text is not None else digest
+
+
+@cli.command("verify-proof")
+@click.option("--batch-id", required=True, type=int, help="On-chain batch ID")
+@click.option("--index", required=True, type=int, help="Record position in the batch (from 0)")
+@click.option("--input-text", "-i", default=None, help="Original query text")
+@click.option("--output-text", "-o", default=None, help="Original answer text")
+@click.option("--input-hash", default=None, help="SHA-256 of the query (hex), instead of --input-text")
+@click.option("--output-hash", default=None, help="SHA-256 of the answer (hex), instead of --output-text")
+def verify_proof(batch_id, index, input_text, output_text, input_hash, output_hash):
+    """Verify a batched record's inclusion proof, in the app and on chain."""
+    input_hash = _record_hash(input_text, input_hash, "input")
+    output_hash = _record_hash(output_text, output_hash, "output")
+    try:
+        batch = load_batch(Config.CONTEXT, batch_id)
+        result = verify_batched_record(_bc(), batch, index, input_hash, output_hash)
+    except (OSError, ValueError, IndexError) as exc:
+        raise click.ClickException(Config.redact(exc))
+    except ContractLogicError as exc:
+        raise click.ClickException(Config.redact(f"Batch {batch_id} cannot be read on chain: {exc}"))
+
+    def verdict(ok: bool) -> str:
+        return "VERIFIED" if ok else "FAILED"
+
+    click.echo(f"Batch #{result.batch_id}, record {result.index} of {result.count} "
+               f"(model {result.model_id}, file {batch.path.name})")
+    click.echo(f"  root (on chain): {result.root}")
+    click.echo(f"  leaf:            {result.leaf}")
+    click.echo(f"  proof:           {result.proof_length} hashes, {result.proof_bytes} bytes")
+    click.echo(f"  in the app:      {verdict(result.in_app)}")
+    click.echo(f"  on chain:        {verdict(result.on_chain)}")
+    if not result.file_matches_chain:
+        click.echo("  warning: the batch file does not match the on-chain batch "
+                   "(root, model or count differ); it may be from an earlier deployment.")
+    if not result.verified:
+        click.echo("FAILED -- the record is not proven part of the batch. "
+                   "Possible tampering detected.")
+    sys.exit(0 if result.verified else 1)
 
 
 # ------------------------------------------------------------------

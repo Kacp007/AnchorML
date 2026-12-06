@@ -184,7 +184,7 @@ class StatePathTests(ContextTestCase):
     def test_state_is_namespaced_by_network(self):
         local = self.ctx("localhost").state
         sepolia = self.ctx("sepolia").state
-        for kind in ("models", "manifests", "training_params", "benchmark_results"):
+        for kind in ("models", "manifests", "training_params", "benchmark_results", "batches"):
             a, b = getattr(local, kind).primary, getattr(sepolia, kind).primary
             self.assertNotEqual(a, b, kind)
             self.assertEqual(a.name, "localhost")
@@ -215,6 +215,14 @@ class StatePathTests(ContextTestCase):
         (state.base / "model_old_v1.json").write_text("{}", encoding="utf-8")
         self.assertIsNone(state.find("model_old_v1.json"))
         self.assertEqual(state.glob("model_*.json"), [])
+
+    def test_batch_files_have_no_legacy_folder_even_on_localhost(self):
+        ctx = self.ctx("localhost", environ={"BATCHES_DIR": "./my-batches"})
+        state = ctx.state.batches
+        self.assertEqual(state.primary, self.root.path / "my-batches" / "localhost")
+        state.base.mkdir(parents=True)
+        (state.base / "batch_1.json").write_text("{}", encoding="utf-8")
+        self.assertIsNone(state.find("batch_1.json"))
 
     def test_glob_lists_namespaced_then_legacy_without_duplicates(self):
         state = self.ctx("localhost").state.training_params

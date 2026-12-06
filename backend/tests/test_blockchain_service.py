@@ -18,7 +18,9 @@ from core.blockchain import (
 )
 from core.context import MissingDeploymentError
 from core.wallet import WalletIdentity
-from fake_chain import ADDRESSES, FakeProject, FakeProvider, fake_web3, receipt, rpc_error
+from fake_chain import (
+    ADDRESSES, FakeProject, FakeProvider, batch_root_log, fake_web3, receipt, rpc_error,
+)
 
 H1 = "0x" + "11" * 32
 H2 = "0x" + "22" * 32
@@ -207,22 +209,6 @@ def _log(block, tx_hash, record_id=1):
     }
 
 
-BATCH_TOPIC = "0x" + Web3.keccak(
-    text="BatchRootStored(uint256,address,uint256,bytes32,uint256,uint256)").hex().removeprefix("0x")
-
-
-def _batch_log(tx_hash, *, batch_id=5, model_id=9, root=H1, count=4, block=101):
-    return {
-        "address": ADDRESSES["InferenceStore"], "blockNumber": hex(block),
-        "blockHash": "0x" + f"{block:064x}", "transactionHash": tx_hash,
-        "transactionIndex": "0x0", "logIndex": "0x0", "removed": False,
-        "topics": [BATCH_TOPIC, "0x" + f"{batch_id:064x}", "0x" + "00" * 12 + "ab" * 20,
-                   "0x" + f"{model_id:064x}"],
-        "data": "0x" + encode(["bytes32", "uint256", "uint256"],
-                              [bytes.fromhex(root[2:]), count, 1_700_000_000]).hex(),
-    }
-
-
 def _selector(signature: str) -> str:
     return "0x" + Web3.keccak(text=signature)[:4].hex()
 
@@ -238,7 +224,7 @@ class BatchAnchoringTests(ServiceTestCase):
     def test_store_batch_root_sends_and_returns_the_batch_id_from_its_event(self):
         bc = self.service()
         self.provider.handlers["eth_getTransactionReceipt"] = (
-            lambda params: receipt(params[0], logs=[_batch_log(params[0])]))
+            lambda params: receipt(params[0], logs=[batch_root_log(params[0])]))
         result = bc.store_batch_root(H1, 4, 9)
         self.assertEqual(result["batch_id"], 5)
         self.assertEqual(self.provider.methods().count("eth_sendRawTransaction"), 1)
@@ -299,7 +285,7 @@ class BatchAnchoringTests(ServiceTestCase):
 
     def test_batch_events_are_decoded(self):
         bc = self.service()
-        self.provider.handlers["eth_getLogs"] = lambda params: [_batch_log(H2, block=60)]
+        self.provider.handlers["eth_getLogs"] = lambda params: [batch_root_log(H2, block=60)]
         result = bc.collect_chain_events(50, 100)
         event = result.by_block[60][0]
         self.assertEqual(event["kind"], "batch")

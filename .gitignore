@@ -461,6 +461,8 @@ state.json
 /backend/models/
 /manifests/
 /training-params/
+# Batch files of anchored Merkle batches (per network)
+/batches/
 /checkpoints/
 /runs/
 /wandb/
@@ -478,7 +480,7 @@ coverage.lcov
 # Generated documentation output.
 /site/
 
-# Local only: documentation (except READMEs) and agent/Claude files
+# Local only
 /docs/
 /.scratch/
 .claude/

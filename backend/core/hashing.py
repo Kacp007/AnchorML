@@ -12,6 +12,8 @@ import logging
 from pathlib import Path
 from typing import Any, Iterable, Union
 
+from eth_hash.auto import keccak as _keccak
+
 logger = logging.getLogger(__name__)
 
 _CHUNK = 4096
@@ -29,6 +31,15 @@ def sha256_bytes(data: bytes) -> str:
 def sha256_text(text: str) -> str:
     """SHA-256 of a string encoded as UTF-8."""
     return sha256_bytes(text.encode("utf-8"))
+
+
+def keccak256(data: bytes) -> bytes:
+    """Keccak-256 of raw bytes, as the EVM computes it (not NIST SHA3-256).
+
+    Only for structures the contracts check themselves, namely batch Merkle
+    trees (``backend/merkle.py``). Every other hash in the system is SHA-256.
+    """
+    return _keccak(data)
 
 
 def sha256_file(path: Union[str, Path]) -> str:
