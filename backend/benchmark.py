@@ -263,39 +263,6 @@ class Benchmark:
             times_ms=times,
         )
 
-    def bench_scalability(self, batch_sizes: Optional[List[int]] = None) -> List[BenchmarkResult]:
-        """Store N records in sequence, measuring total time + gas per batch."""
-        if not self._bc:
-            raise RuntimeError("Blockchain service required for this benchmark")
-
-        if batch_sizes is None:
-            batch_sizes = [1, 5, 10, 25, 50]
-
-        dummy_in = sha256_text("scale_in")
-        dummy_out = sha256_text("scale_out")
-
-        results = []
-        for n in batch_sizes:
-            total_gas = 0
-            t0 = time.perf_counter()
-            for _ in range(n):
-                res = self._bc.store_inference(1, dummy_in, dummy_out)
-                receipt = res.get("receipt")
-                if receipt is not None:
-                    total_gas += receipt.gas_used
-            total = (time.perf_counter() - t0) * 1000
-            results.append(BenchmarkResult(
-                name=f"scalability_{n}",
-                iterations=n,
-                times_ms=[total],
-                extra={
-                    "batch_size": n,
-                    "total_ms": round(total, 3),
-                    "total_gas": total_gas,
-                },
-            ))
-        return results
-
     # ------------------------------------------------------------------
     # Run all
     # ------------------------------------------------------------------
@@ -310,7 +277,6 @@ class Benchmark:
             summary["blockchain_register"] = [self.bench_blockchain_register().as_dict()]
             summary["blockchain_store"] = [self.bench_blockchain_store().as_dict()]
             summary["blockchain_read"] = [self.bench_blockchain_read().as_dict()]
-            summary["scalability"] = [r.as_dict() for r in self.bench_scalability()]
 
         if self._inf:
             summary["inference"] = [self.bench_inference().as_dict()]

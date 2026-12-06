@@ -131,7 +131,8 @@ class Scenario:
     key: str = ""
     subject: str = ""
     default_repetitions: int = 30
-    # Unmeasured runs per cell before the first repetition.
+    # Unmeasured runs before the first repetition (per cell or per scenario,
+    # as the scenario defines its warm-up); reported in the summary.
     warmup_runs: int = 0
     metrics: Sequence[Metric] = ()
     # Columns of the raw CSV (unit rows); CELL_COLUMNS when empty.
@@ -150,8 +151,10 @@ class Scenario:
     def setup(self, probe: TxProbe, log: Callable[[str], None]) -> None:
         """Unmeasured preparation (e.g. registering the model records refer to)."""
 
-    def warmup(self, probe: TxProbe, log: Callable[[str], None]) -> List[Tuple[Cell, Any]]:
-        """Unmeasured runs; returns (cell, unit) pairs for the raw CSV."""
+    def warmup(self, probe: TxProbe,
+               log: Callable[[str], None]) -> List[Tuple[Optional[Cell], Any]]:
+        """Unmeasured runs; returns (cell, unit) pairs for the raw CSV (cell
+        ``None`` for a warm-up that belongs to no cell)."""
         return []
 
     def run_repetition(self, probe: TxProbe, cell: Cell, repetition: int,
@@ -301,7 +304,7 @@ class Runner:
 
             current.update(phase="warmup", mark=len(self.probe.sent))
             if scenario.warmup_runs:
-                self.log(f"Warm-up: {scenario.warmup_runs} per cell (not measured)")
+                self.log(f"Warm-up: {scenario.warmup_runs} (not measured)")
             for cell, unit in scenario.warmup(self.probe, self.log):
                 result.units.append(UnitRecord(cell, None, True, unit))
 

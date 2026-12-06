@@ -114,33 +114,6 @@ def training_operation_chart(telemetry: Dict) -> alt.Chart:
     )
 
 
-def scalability_chart(results: List[Dict]) -> alt.Chart:
-    """Total time and total gas as batch size grows."""
-    df = pd.DataFrame(results)
-    base = alt.Chart(df).encode(
-        x=alt.X("batch_size:Q", title="Batch size (records)")
-    )
-    line_time = base.mark_line(point=True, color="#4c78a8").encode(
-        y=alt.Y("total_ms:Q", title="Total time (ms)"),
-        tooltip=[
-            alt.Tooltip("batch_size:Q", title="batch"),
-            alt.Tooltip("total_ms:Q", format=".1f", title="total ms"),
-        ],
-    )
-    if "total_gas" in df and df["total_gas"].fillna(0).sum() > 0:
-        line_gas = base.mark_line(point=True, color="#f58518", strokeDash=[4, 4]).encode(
-            y=alt.Y("total_gas:Q", title="Total gas", axis=alt.Axis(titleColor="#f58518")),
-            tooltip=[
-                alt.Tooltip("batch_size:Q", title="batch"),
-                alt.Tooltip("total_gas:Q", format=",.0f", title="total gas"),
-            ],
-        )
-        return alt.layer(line_time, line_gas).resolve_scale(y="independent").properties(
-            title="Scalability: time and gas vs batch size", height=320
-        )
-    return line_time.properties(title="Scalability: time vs batch size", height=320)
-
-
 def named_bar_chart(
     rows: List[Dict],
     *,

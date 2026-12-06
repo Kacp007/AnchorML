@@ -40,7 +40,7 @@ def _run_general_benchmark(iterations: int, run_inference: bool) -> dict:
     inf = InferenceService(blockchain_service=bc) if run_inference else None
     bench = Benchmark(blockchain_service=bc, inference_service=inf, iterations=iterations)
     progress = st.progress(0.0)
-    steps = 6 if run_inference else 4
+    steps = 5 if run_inference else 3
     done = 0
 
     def tick() -> None:
@@ -60,10 +60,6 @@ def _run_general_benchmark(iterations: int, run_inference: bool) -> dict:
 
         status.write("Blockchain read latency…")
         results["read"] = bench.bench_blockchain_read().as_dict()
-        tick()
-
-        status.write("Scalability…")
-        results["scalability"] = [r.as_dict() for r in bench.bench_scalability()]
         tick()
 
         if run_inference:
@@ -111,11 +107,6 @@ def _render_general_results(results: dict) -> None:
             charts.latency_percentiles_chart(results["read"], "Read (getRecord)"),
             width="stretch",
         )
-
-    section("Scalability", "Total time and gas as batch size grows.")
-    st.altair_chart(
-        charts.scalability_chart(results["scalability"]), width="stretch"
-    )
 
     if "inference" in results and "end_to_end" in results:
         section("Inference and end-to-end", "Model latency and the full pipeline.")

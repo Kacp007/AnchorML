@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 # Scenario modules, imported by load(). Issues 05-07 add theirs.
-_MODULES = ("scenarios.tx_matrix",)
+_MODULES = ("scenarios.tx_matrix", "scenarios.sequential")
 
 
 @dataclass
