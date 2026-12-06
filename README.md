@@ -120,9 +120,6 @@ w jednym pliku `networks.json`, wspólnym dla Hardhata, skryptu deploy,
 | `sepolia` | 11155111 | L1 (Ethereum PoS) | https://sepolia.etherscan.io |
 | `baseSepolia` | 84532 | L2 (OP Stack, rozliczana na Sepolii) | https://sepolia.basescan.org |
 
-Pełny opis (klucze, faucety, deploy, matryce, nazewnictwo plików):
-[`docs/TESTNET.md`](docs/TESTNET.md).
-
 ### Konfiguracja
 
 1. Wygeneruj **nowy** klucz tylko do testnetu i zasil go z faucetu Sepolia

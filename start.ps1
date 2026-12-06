@@ -6,7 +6,7 @@
 #          -SkipDeploy  skip deployment (use existing addresses)
 #          -Network     a key of networks.json: localhost (Anvil in Docker),
 #                       sepolia or baseSepolia (public testnets; see
-#                       docs/TESTNET.md). Omitted: AI_AUDIT_NETWORK from the
+#                       README.md). Omitted: AI_AUDIT_NETWORK from the
 #                       environment, else from .env, else localhost (the same
 #                       precedence as the Python entry points).
 #  The network applies to this run only: the shell's AI_AUDIT_NETWORK is

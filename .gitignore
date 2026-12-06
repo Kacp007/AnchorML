@@ -478,6 +478,15 @@ coverage.lcov
 # Generated documentation output.
 /site/
 
+# Local only: documentation (except READMEs) and agent/Claude files
+/docs/
+/.scratch/
+.claude/
+CLAUDE.md
+CLAUDE.local.md
+*.md
+!README.md
+
 # Temporary and operating-system files not covered above
 .DS_Store
 Thumbs.db

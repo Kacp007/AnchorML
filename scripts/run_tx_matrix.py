@@ -10,7 +10,7 @@ time, nodes).
 The network is resolved like everywhere else: ``--network``, else
 ``AI_AUDIT_NETWORK`` from the environment, else ``.env``, else ``localhost``.
 Public networks need a funded ``TESTNET_PRIVATE_KEY``, an RPC URL and a
-deployment (see docs/TESTNET.md)::
+deployment (see README.md)::
 
     npm run deploy:sepolia
 
