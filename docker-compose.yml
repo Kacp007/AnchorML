@@ -12,6 +12,13 @@
 #   docker compose up -d anvil      # start (records persist)
 #   docker compose down             # stop  (state already dumped to volume)
 #   docker compose down -v          # stop AND wipe the chain (fresh start)
+#
+# `anvil-bench` is the measurement node (network `bench` in networks.json):
+# chain 31337 on host port 8546, no --state and no volume, so a restart gives
+# an empty chain and no periodic state dump can distort timings.
+#
+#   docker compose up -d anvil-bench
+#   npx hardhat run scripts/deploy.js --network bench
 
 services:
   anvil:
@@ -37,6 +44,32 @@ services:
       - "8545:8545"
     volumes:
       - chain-data:/data
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - cast
+        - block-number
+        - --rpc-url
+        - http://127.0.0.1:8545
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  anvil-bench:
+    image: ghcr.io/foundry-rs/foundry:latest
+    container_name: ai-audit-anvil-bench
+    # Same entrypoint override as `anvil` (see above).
+    entrypoint: ["anvil"]
+    command:
+      - --host
+      - "0.0.0.0"
+      - --port
+      - "8545"
+      - --chain-id
+      - "31337"
+    ports:
+      - "8546:8545"
     restart: unless-stopped
     healthcheck:
       test:

@@ -15,6 +15,10 @@ from pathlib import Path
 from typing import Dict, Mapping, Optional
 
 DEFAULT_NETWORK = "localhost"
+# The persistent local node that predates per-network state. Only it reads the
+# legacy flat folders, deployed_addresses.json and the *_ADDRESS settings;
+# other local networks (the measurement node) must never pick those up.
+LEGACY_LOCAL_NETWORK = "localhost"
 NETWORKS_FILE = Path(__file__).resolve().parents[2] / "networks.json"
 
 
@@ -49,6 +53,11 @@ class NetworkProfile:
     finality_mode: FinalityMode = FinalityMode.TAG
     receipt_poll_s: float = 0.25
     finality_poll_s: float = 4.0
+
+    @property
+    def has_legacy_state(self) -> bool:
+        """True for the one network whose pre-namespacing files still count."""
+        return self.key == LEGACY_LOCAL_NETWORK
 
     def as_dict(self) -> Dict:
         data = asdict(self)

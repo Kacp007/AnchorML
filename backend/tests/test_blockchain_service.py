@@ -2,6 +2,7 @@ import sys
 import unittest
 from pathlib import Path
 
+from eth_abi import decode as abi_decode
 from eth_abi import encode
 from web3 import Web3
 
@@ -204,6 +205,106 @@ def _log(block, tx_hash, record_id=1):
         "topics": ["0x" + topic0.removeprefix("0x"), "0x" + f"{record_id:064x}"],
         "data": "0x" + f"{1:064x}",
     }
+
+
+BATCH_TOPIC = "0x" + Web3.keccak(
+    text="BatchRootStored(uint256,address,uint256,bytes32,uint256,uint256)").hex().removeprefix("0x")
+
+
+def _batch_log(tx_hash, *, batch_id=5, model_id=9, root=H1, count=4, block=101):
+    return {
+        "address": ADDRESSES["InferenceStore"], "blockNumber": hex(block),
+        "blockHash": "0x" + f"{block:064x}", "transactionHash": tx_hash,
+        "transactionIndex": "0x0", "logIndex": "0x0", "removed": False,
+        "topics": [BATCH_TOPIC, "0x" + f"{batch_id:064x}", "0x" + "00" * 12 + "ab" * 20,
+                   "0x" + f"{model_id:064x}"],
+        "data": "0x" + encode(["bytes32", "uint256", "uint256"],
+                              [bytes.fromhex(root[2:]), count, 1_700_000_000]).hex(),
+    }
+
+
+def _selector(signature: str) -> str:
+    return "0x" + Web3.keccak(text=signature)[:4].hex()
+
+
+class BatchAnchoringTests(ServiceTestCase):
+    STORE_SIG = "storeBatchRoot(bytes32,uint256,uint256)"
+    VERIFY_SIG = "verifyBatchRecord(uint256,uint256,bytes32,bytes32,bytes32[])"
+
+    def _calldata(self, method):
+        return [params[0].get("data") or params[0].get("input")
+                for name, params in self.provider.calls if name == method]
+
+    def test_store_batch_root_sends_and_returns_the_batch_id_from_its_event(self):
+        bc = self.service()
+        self.provider.handlers["eth_getTransactionReceipt"] = (
+            lambda params: receipt(params[0], logs=[_batch_log(params[0])]))
+        result = bc.store_batch_root(H1, 4, 9)
+        self.assertEqual(result["batch_id"], 5)
+        self.assertEqual(self.provider.methods().count("eth_sendRawTransaction"), 1)
+        # The id came from the event, not from reading the counter.
+        self.assertNotIn("eth_call", self.provider.methods())
+        data = self._calldata("eth_estimateGas")[0]
+        self.assertTrue(data.startswith(_selector(self.STORE_SIG)))
+        self.assertEqual(data[10:],
+                         encode(["bytes32", "uint256", "uint256"], [bytes.fromhex(H1[2:]), 4, 9]).hex())
+
+    def test_a_reverting_batch_root_is_refused_before_sending(self):
+        bc = self.service()
+        self.provider.gas_estimate = rpc_error(
+            "execution reverted: Batch cannot be empty", _error_string("Batch cannot be empty"))
+        with self.assertRaises(TransactionWouldRevert) as caught:
+            bc.store_batch_root(H1, 0, 9)
+        self.assertIn("Batch cannot be empty", caught.exception.reason)
+        self.assertEqual(caught.exception.function, "storeBatchRoot")
+        self.assertNotIn("eth_sendRawTransaction", self.provider.methods())
+
+    def test_batch_root_wallet_transaction_leaves_nonce_to_the_wallet(self):
+        bc = self.service()
+        tx = bc.build_store_batch_root_transaction(H1, 4, 9)
+        self.assertEqual(tx["to"].lower(), ADDRESSES["InferenceStore"].lower())
+        self.assertTrue(tx["data"].startswith(_selector(self.STORE_SIG)))
+        self.assertNotIn("nonce", tx)
+
+    def test_verify_batch_record_is_a_free_call(self):
+        bc = self.service()
+        self.provider.handlers["eth_call"] = lambda params: "0x" + f"{1:064x}"
+        proof = [H2, "0x" + "33" * 32]
+        self.assertTrue(bc.verify_batch_record(5, 2, H1, H2, proof))
+        self.assertNotIn("eth_sendRawTransaction", self.provider.methods())
+        data = self._calldata("eth_call")[0]
+        self.assertTrue(data.startswith(_selector(self.VERIFY_SIG)))
+        args = abi_decode(["uint256", "uint256", "bytes32", "bytes32", "bytes32[]"],
+                          bytes.fromhex(data[10:]))
+        self.assertEqual(args[:2], (5, 2))
+        self.assertEqual([("0x" + h.hex()) for h in args[4]], proof)
+
+    def test_verify_batch_record_accepts_bare_hex_hashes(self):
+        bc = self.service()
+        self.provider.handlers["eth_call"] = lambda params: "0x" + f"{0:064x}"
+        self.assertFalse(bc.verify_batch_record(5, 0, H1[2:], H2[2:], []))
+
+    def test_get_batch_decodes_the_record(self):
+        bc = self.service()
+        submitter = "0x" + "ab" * 20
+        self.provider.handlers["eth_call"] = lambda params: "0x" + encode(
+            ["address", "uint64", "uint256", "bytes32", "uint256"],
+            [submitter, 1_700_000_000, 9, bytes.fromhex(H1[2:]), 4]).hex()
+        batch = bc.get_batch(5)
+        self.assertEqual(batch.batch_id, 5)
+        self.assertEqual(batch.submitter.lower(), submitter)
+        self.assertEqual(batch.model_id, 9)
+        self.assertEqual(batch.root, H1[2:])
+        self.assertEqual(batch.count, 4)
+
+    def test_batch_events_are_decoded(self):
+        bc = self.service()
+        self.provider.handlers["eth_getLogs"] = lambda params: [_batch_log(H2, block=60)]
+        result = bc.collect_chain_events(50, 100)
+        event = result.by_block[60][0]
+        self.assertEqual(event["kind"], "batch")
+        self.assertIn("#5", event["label"])
+        self.assertEqual(event["args"]["count"], 4)
 
 
 class EventFetchTests(ServiceTestCase):

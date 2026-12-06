@@ -325,6 +325,18 @@ class InferenceRecord:
     model_id: int
 
 
+@dataclass
+class BatchRecord:
+    """A batch root anchored in ``InferenceStore`` (see ``backend/merkle.py``)."""
+
+    batch_id: int
+    submitter: str
+    timestamp: int
+    model_id: int
+    root: str
+    count: int
+
+
 class BlockchainService:
     """Talks to one network's deployed contracts over JSON-RPC."""
 
@@ -833,6 +845,57 @@ class BlockchainService:
             record_id, hash_to_bytes32(input_hash), hash_to_bytes32(output_hash),
         ).call()
 
+    # -- batched anchoring ---------------------------------------------
+
+    def store_batch_root_call(self, root: str, count: int, model_id: int) -> ContractCall:
+        return ContractCall(self.inference, "storeBatchRoot", (
+            hash_to_bytes32(root), int(count), int(model_id)))
+
+    def build_store_batch_root_transaction(
+        self, root: str, count: int, model_id: int, from_address: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        return self.build_wallet_transaction(
+            self.store_batch_root_call(root, count, model_id), from_address)
+
+    def store_batch_root(self, root: str, count: int, model_id: int) -> Dict[str, Any]:
+        info = self._send_tx(self.store_batch_root_call(root, count, model_id))
+        return {"tx_hash": info.tx_hash, "batch_id": self.batch_id_from_last_receipt(),
+                "receipt": info}
+
+    def batch_id_from_last_receipt(self) -> int:
+        return self._event_id(self.inference, "BatchRootStored", "batchId", "batchCount")
+
+    def get_batch(self, batch_id: int) -> BatchRecord:
+        raw = self.inference.functions.getBatch(batch_id).call()
+        return BatchRecord(
+            batch_id=batch_id,
+            submitter=raw[0],
+            timestamp=raw[1],
+            model_id=raw[2],
+            root=self._hex(raw[3]),
+            count=raw[4],
+        )
+
+    def get_batch_count(self) -> int:
+        return self.inference.functions.batchCount().call()
+
+    def verify_batch_record_call(
+        self, batch_id: int, index: int, input_hash: str, output_hash: str,
+        proof: Sequence[str],
+    ) -> ContractCall:
+        """The on-chain proof check as a call: ``eth_call`` it, or estimate its gas."""
+        return ContractCall(self.inference, "verifyBatchRecord", (
+            int(batch_id), int(index), hash_to_bytes32(input_hash),
+            hash_to_bytes32(output_hash), [hash_to_bytes32(h) for h in proof]))
+
+    def verify_batch_record(
+        self, batch_id: int, index: int, input_hash: str, output_hash: str,
+        proof: Sequence[str],
+    ) -> bool:
+        """Whether the contract accepts this record's inclusion proof (no gas)."""
+        call = self.verify_batch_record_call(batch_id, index, input_hash, output_hash, proof)
+        return bool(call.function.call())
+
     # ------------------------------------------------------------------
     # Chain inspection (used by the ledger visualisation)
     # ------------------------------------------------------------------
@@ -874,13 +937,14 @@ class BlockchainService:
         """Decode our contracts' events across a block range.
 
         Each descriptor in ``by_block[n]`` has a ``kind`` ("model" /
-        "inference" / "audit"), a short label, the tx hash and the decoded
+        "inference" / "batch" / "audit"), a short label, the tx hash and the decoded
         args. Nothing below the deployment block is queried.
         """
         decoders = {}
         for kind, contract, name, describe in (
             ("model", self.registry, "ModelRegistered", self._describe_model),
             ("inference", self.inference, "RecordStored", self._describe_inference),
+            ("batch", self.inference, "BatchRootStored", self._describe_batch),
             ("audit", self.audit, "AuditRecorded", self._describe_audit),
         ):
             event = contract.events[name]()
@@ -932,6 +996,11 @@ class BlockchainService:
     @staticmethod
     def _describe_inference(args) -> str:
         return f"Inference #{args['recordId']} stored (model {args.get('modelId', '?')})"
+
+    @staticmethod
+    def _describe_batch(args) -> str:
+        return (f"Batch #{args['batchId']} anchored: {args.get('count', '?')} records "
+                f"(model {args.get('modelId', '?')})")
 
     @staticmethod
     def _describe_audit(args) -> str:

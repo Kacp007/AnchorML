@@ -227,6 +227,52 @@ class StatePathTests(ContextTestCase):
         self.assertEqual(found[0].parent, state.primary)
 
 
+class BenchNetworkTests(ContextTestCase):
+    """The measurement node: local, but never sees localhost's legacy state."""
+
+    LOCAL_ENV = {"ACCESS_ADDRESS": ADDR["AccessRegistry"],
+                 "REGISTRY_ADDRESS": ADDR["AIModelRegistry"],
+                 "AUDIT_ADDRESS": ADDR["ModelAudit"],
+                 "INFERENCE_ADDRESS": ADDR["InferenceStore"]}
+
+    def test_bench_has_its_own_chain_rpc_and_deployment(self):
+        self.root.deployment("bench", 31337)
+        ctx = self.ctx("bench")
+        self.assertEqual(ctx.profile.chain_id, 31337)
+        self.assertFalse(ctx.profile.is_public)
+        self.assertEqual(ctx.rpc_url, "http://127.0.0.1:8546")
+        self.assertTrue(ctx.require_deployment().source.endswith("bench.json"))
+
+    def test_bench_rpc_url_comes_from_its_own_setting(self):
+        ctx = self.ctx("bench", environ={"BENCH_RPC_URL": "http://10.0.0.5:9999",
+                                         "RPC_URL": "http://127.0.0.1:8545"})
+        self.assertEqual(ctx.rpc_url, "http://10.0.0.5:9999")
+
+    def test_bench_signs_with_the_local_operator_key(self):
+        self.assertEqual(self.ctx("bench").signing_key.reveal(), ANVIL_0)
+
+    def test_bench_ignores_the_legacy_file_and_local_address_keys(self):
+        self.root.legacy_deployment()
+        with self.assertRaises(MissingDeploymentError) as caught:
+            self.ctx("bench", environ=self.LOCAL_ENV).require_deployment()
+        self.assertIn("--network bench", str(caught.exception))
+
+    def test_bench_never_reads_legacy_flat_state(self):
+        ctx = self.ctx("bench")
+        state = ctx.state.models
+        state.base.mkdir(parents=True)
+        (state.base / "old.joblib").write_text("x", encoding="utf-8")
+        self.assertIsNone(state.find("old.joblib"))
+        self.assertEqual(state.primary.name, "bench")
+        self.assertIsNone(ctx.results.legacy_directory)
+
+    def test_localhost_keeps_its_legacy_fallbacks(self):
+        self.root.legacy_deployment()
+        self.assertTrue(self.ctx("localhost").require_deployment().source
+                        .endswith("deployed_addresses.json"))
+        self.assertIsNotNone(self.ctx("localhost").results.legacy_directory)
+
+
 class ResultsNamingTests(ContextTestCase):
     def _all_names(self, ctx, run_id):
         r = ctx.results

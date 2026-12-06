@@ -156,18 +156,18 @@ def load_deployment(
 ) -> Deployment:
     """Find the deployment for *profile*.
 
-    ``deployments/<network>.json`` always comes first. The local node also
-    accepts the legacy ``deployed_addresses.json`` and the ``*_ADDRESS``
-    settings; public networks never do, because those hold the local
-    deployment.
+    ``deployments/<network>.json`` always comes first. The persistent local
+    node (``localhost``) also accepts the legacy ``deployed_addresses.json``
+    and the ``*_ADDRESS`` settings; every other network ignores them, because
+    they hold that node's deployment.
     """
     candidates = [root / "deployments" / f"{profile.key}.json"]
-    if not profile.is_public:
+    if profile.has_legacy_state:
         candidates.append(root / "deployed_addresses.json")
     for path in candidates:
         if path.exists():
             return _deployment_from_file(path, profile)
-    if not profile.is_public:
+    if profile.has_legacy_state:
         values = {attr: settings.get(env, "") for attr, _, env in _ADDRESS_KEYS}
         if all(values.values()):
             return Deployment(**values, chain_id=profile.chain_id, source="environment")
@@ -185,7 +185,7 @@ def load_deployment(
 class StateDir:
     """One kind of local state (models, manifests, ...) for one network.
 
-    Writes always go to ``<base>/<network>``. Reads on the local network also
+    Writes always go to ``<base>/<network>``. Reads on ``localhost`` also
     look in the flat ``<base>`` that held everything before state was
     namespaced; records already on-chain point at files there.
     """
@@ -424,7 +424,7 @@ def resolve_context(
     except (OSError, ValueError) as exc:
         deployment_error = DeploymentError(f"Cannot read the {profile.key} deployment: {exc}")
 
-    legacy = not profile.is_public
+    legacy = profile.has_legacy_state
 
     def state(setting: str, default: str) -> StateDir:
         return StateDir(_base_dir(root, settings, setting, default), profile.key, legacy)

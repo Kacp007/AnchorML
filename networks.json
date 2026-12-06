@@ -16,7 +16,26 @@
       "finality_mode": "instant",
       "receipt_poll_s": 0.05,
       "finality_poll_s": 0.5,
-      "hardhat_chain_type": "l1"
+      "hardhat_chain_type": "l1",
+      "docker_service": "anvil"
+    },
+    "bench": {
+      "display_name": "AI Audit Anvil (measurement)",
+      "chain_id": 31337,
+      "layer": "L1",
+      "stack": "anvil (ephemeral measurement node, automine, no state dumps)",
+      "is_public": false,
+      "rpc_env": "BENCH_RPC_URL",
+      "default_rpc_url": "http://127.0.0.1:8546",
+      "public_rpc_url": "http://127.0.0.1:8546",
+      "explorer_url": "",
+      "settlement": "",
+      "finality_semantics": "dev node, no consensus: final on inclusion",
+      "finality_mode": "instant",
+      "receipt_poll_s": 0.01,
+      "finality_poll_s": 0.5,
+      "hardhat_chain_type": "l1",
+      "docker_service": "anvil-bench"
     },
     "sepolia": {
       "display_name": "Sepolia",

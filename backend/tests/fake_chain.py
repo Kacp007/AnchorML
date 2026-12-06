@@ -65,7 +65,15 @@ ABIS = {
     "InferenceStore": [
         _fn("storeRecord", [_U256, _B32, _B32], [_U256]),
         _fn("recordCount", [], [_U256], "view"),
+        _fn("storeBatchRoot", [_B32, _U256, _U256], [_U256]),
+        _fn("batchCount", [], [_U256], "view"),
+        _fn("getBatch", [_U256], [_ADDR, {"type": "uint64"}, _U256, _B32, _U256], "view"),
+        _fn("verifyBatchRecord", [_U256, _U256, _B32, _B32, {"type": "bytes32[]"}],
+            [{"type": "bool"}], "view"),
         _event("RecordStored", [("recordId", _U256, True), ("modelId", _U256, False)]),
+        _event("BatchRootStored", [("batchId", _U256, True), ("submitter", _ADDR, True),
+                                   ("modelId", _U256, True), ("root", _B32, False),
+                                   ("count", _U256, False), ("timestamp", _U256, False)]),
         _ROLE_ERROR,
     ],
 }
