@@ -1,32 +1,73 @@
 """
 Blockchain Service
-Sends real transactions and reads state from the deployed smart contracts
-via Web3.py.
+Sends transactions to, and reads state from, the deployed contracts of one
+network context via Web3.py.
+
+Every write is estimated first: a call the node says would revert is refused
+before anything is signed, with the decoded revert reason. There is one
+receipt waiter (:func:`wait_for_receipt`) and one cost definition
+(:func:`receipt_cost`), shared by the direct-send path, the browser-wallet
+path and the transaction matrix.
 """
 
+from __future__ import annotations
+
+import json
 import logging
 import time
-from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from eth_abi import decode as abi_decode
+from eth_utils import event_abi_to_log_topic
 from web3 import Web3
+from web3.exceptions import ContractLogicError, TransactionNotFound, Web3RPCError
 from web3.logs import DISCARD
 
 from core.config import Config
+from core.context import NetworkContext
 from core.hashing import hash_to_bytes32, normalize_hash
 from core.wallet import WalletIdentity
 
 logger = logging.getLogger(__name__)
 
+ZERO_HASH = "0x" + "00" * 32
+
+
+# ----------------------------------------------------------------------
+# Value helpers
+# ----------------------------------------------------------------------
+
+def to_hex(value: Any) -> str:
+    """``0x``-prefixed hex text for bytes/HexBytes/str values."""
+    if value is None:
+        return ""
+    if hasattr(value, "hex") and not isinstance(value, str):
+        text = value.hex()
+    else:
+        text = str(value).strip()
+    return text if text.startswith("0x") else "0x" + text
+
+
+def to_int(value: Any) -> Optional[int]:
+    """Receipt extras (OP Stack ``l1Fee``, ...) may arrive as hex strings."""
+    if value is None:
+        return None
+    if isinstance(value, (bytes, bytearray)):
+        return int.from_bytes(value, "big")
+    if isinstance(value, str):
+        return int(value, 16) if value.startswith("0x") else int(value)
+    return int(value)
+
 
 def canonical_calldata(value: Any) -> str:
     """Normalise contract calldata for comparison and EIP-1193 payloads."""
-    if value is None:
-        return "0x"
-    if isinstance(value, (bytes, bytearray)):
-        return "0x" + bytes(value).hex()
-    text = str(value).strip().lower()
-    return text if text.startswith("0x") else "0x" + text
+    return to_hex(value).lower() or "0x"
+
+
+def _get(obj: Any, key: str, default: Any = None) -> Any:
+    getter = getattr(obj, "get", None)
+    return getter(key, default) if callable(getter) else getattr(obj, key, default)
 
 
 def receipt_succeeded(receipt: Any) -> bool:
@@ -36,8 +77,7 @@ def receipt_succeeded(receipt: Any) -> bool:
     Comparing the latter to ``1`` is True for inequality, which used to mark
     successful MetaMask transactions as reverted.
     """
-    getter = getattr(receipt, "get", None)
-    status = getter("status", 0) if callable(getter) else getattr(receipt, "status", 0)
+    status = _get(receipt, "status", 0)
     if isinstance(status, (bytes, bytearray)):
         return int.from_bytes(status, "big") == 1
     try:
@@ -46,14 +86,68 @@ def receipt_succeeded(receipt: Any) -> bool:
         return False
 
 
-def _tx_hash_hex(value: Any) -> str:
-    if hasattr(value, "hex") and not isinstance(value, str):
-        text = value.hex()
-    else:
-        text = str(value).strip()
-    if text.startswith("0x"):
-        return text
-    return "0x" + text
+# ----------------------------------------------------------------------
+# Receipts
+# ----------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class ReceiptCost:
+    """What a mined transaction cost.
+
+    ``total_cost_wei`` is execution cost plus the L1 data fee an OP Stack L2
+    reports in its receipt. Without an effective gas price the cost is
+    unknown (``None``); it is never estimated from today's gas price.
+    """
+
+    gas_used: int
+    effective_gas_price_wei: Optional[int]
+    execution_cost_wei: Optional[int]
+    l1_fee_wei: Optional[int]
+    l1_gas_used: Optional[int]
+    total_cost_wei: Optional[int]
+
+
+def receipt_cost(receipt: Any) -> ReceiptCost:
+    gas_used = to_int(_get(receipt, "gasUsed")) or 0
+    price = to_int(_get(receipt, "effectiveGasPrice"))
+    execution = gas_used * price if price is not None else None
+    l1_fee = to_int(_get(receipt, "l1Fee"))
+    total = None if execution is None else execution + (l1_fee or 0)
+    return ReceiptCost(
+        gas_used=gas_used,
+        effective_gas_price_wei=price,
+        execution_cost_wei=execution,
+        l1_fee_wei=l1_fee,
+        l1_gas_used=to_int(_get(receipt, "l1GasUsed")),
+        total_cost_wei=total,
+    )
+
+
+class ReceiptTimeout(TimeoutError):
+    """A transaction was not included within the timeout."""
+
+
+def wait_for_receipt(
+    w3,
+    tx_hash: str,
+    *,
+    timeout_s: float,
+    poll_s: float,
+    clock: Callable[[], float] = time.perf_counter,
+    sleep: Callable[[float], None] = time.sleep,
+) -> Tuple[Any, float]:
+    """Poll until *tx_hash* is mined; return ``(receipt, clock() when seen)``."""
+    deadline = clock() + timeout_s
+    while True:
+        try:
+            receipt = w3.eth.get_transaction_receipt(tx_hash)
+            if receipt is not None and _get(receipt, "blockNumber") is not None:
+                return receipt, clock()
+        except TransactionNotFound:
+            pass
+        if clock() >= deadline:
+            raise ReceiptTimeout(f"{tx_hash} not included within {timeout_s:.0f}s")
+        sleep(poll_s)
 
 
 @dataclass
@@ -61,28 +155,133 @@ class TxReceiptInfo:
     tx_hash: str
     block_number: int
     gas_used: int
-    effective_gas_price: int
-    tx_cost_wei: int
+    effective_gas_price: Optional[int]
+    tx_cost_wei: Optional[int]
+    l1_fee_wei: Optional[int] = None
     sign_ms: float = 0.0
     submit_ms: float = 0.0
     mined_ms: float = 0.0
     total_ms: float = 0.0
 
+    @classmethod
+    def from_receipt(cls, receipt: Any, tx_hash: str, **timings) -> "TxReceiptInfo":
+        cost = receipt_cost(receipt)
+        return cls(
+            tx_hash=tx_hash,
+            block_number=int(_get(receipt, "blockNumber")),
+            gas_used=cost.gas_used,
+            effective_gas_price=cost.effective_gas_price_wei,
+            tx_cost_wei=cost.total_cost_wei,
+            l1_fee_wei=cost.l1_fee_wei,
+            **timings,
+        )
+
     def as_dict(self) -> Dict[str, Any]:
+        cost = self.tx_cost_wei
         return {
             "tx_hash": self.tx_hash,
             "block_number": self.block_number,
             "gas_used": self.gas_used,
             "effective_gas_price": self.effective_gas_price,
-            "tx_cost_wei": self.tx_cost_wei,
-            "tx_cost_gwei": round(self.tx_cost_wei / 1e9, 6),
-            "tx_cost_eth": round(self.tx_cost_wei / 1e18, 12),
+            "tx_cost_wei": cost,
+            "tx_cost_gwei": None if cost is None else round(cost / 1e9, 6),
+            "tx_cost_eth": None if cost is None else round(cost / 1e18, 12),
+            "l1_fee_wei": self.l1_fee_wei,
             "sign_ms": round(self.sign_ms, 3),
             "submit_ms": round(self.submit_ms, 3),
             "mined_ms": round(self.mined_ms, 3),
             "total_ms": round(self.total_ms, 3),
         }
 
+
+@dataclass
+class SubmittedTx:
+    """A signed transaction that has been handed to the node.
+
+    ``*_perf`` values come from ``time.perf_counter`` (durations); the
+    ``*_unix`` value is wall-clock time, comparable with block timestamps.
+    """
+
+    tx_hash: str
+    nonce: int
+    gas_limit: int
+    tx_type: int
+    started_perf: float
+    signed_perf: float
+    submitted_perf: float
+    submitted_unix: float
+
+    @property
+    def sign_ms(self) -> float:
+        return (self.signed_perf - self.started_perf) * 1000
+
+    @property
+    def submit_ms(self) -> float:
+        return (self.submitted_perf - self.signed_perf) * 1000
+
+
+# ----------------------------------------------------------------------
+# Calls and reverts
+# ----------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class ContractCall:
+    """One contract function with its arguments, not yet sent."""
+
+    contract: Any
+    fn_name: str
+    args: Tuple[Any, ...]
+
+    @property
+    def function(self):
+        return self.contract.functions[self.fn_name](*self.args)
+
+    @property
+    def to(self) -> str:
+        return self.contract.address
+
+    @property
+    def calldata(self) -> str:
+        return canonical_calldata(self.contract.encode_abi(self.fn_name, args=list(self.args)))
+
+    @property
+    def calldata_size(self) -> int:
+        return (len(self.calldata) - 2) // 2
+
+
+class TransactionWouldRevert(RuntimeError):
+    """The node refused to estimate a call: sending it would revert."""
+
+    def __init__(self, reason: str, function: str = ""):
+        self.reason = reason
+        self.function = function
+        prefix = f"{function} would revert" if function else "Transaction would revert"
+        super().__init__(f"{prefix}: {reason}")
+
+
+def _error_selectors(abis: Sequence[list]) -> Dict[bytes, Tuple[str, List[str]]]:
+    out: Dict[bytes, Tuple[str, List[str]]] = {}
+    for abi in abis:
+        for item in abi:
+            if item.get("type") != "error":
+                continue
+            types = [i["type"] for i in item.get("inputs", [])]
+            signature = f"{item['name']}({','.join(types)})"
+            out[bytes(Web3.keccak(text=signature)[:4])] = (item["name"], types)
+    return out
+
+
+@dataclass
+class ChainEvents:
+    """Decoded contract events, plus the block ranges that could not be read."""
+
+    by_block: Dict[int, List[Dict[str, Any]]] = field(default_factory=dict)
+    failed_ranges: List[Tuple[int, int]] = field(default_factory=list)
+
+
+# ----------------------------------------------------------------------
+# Records
+# ----------------------------------------------------------------------
 
 @dataclass
 class ModelRecord:
@@ -127,18 +326,33 @@ class InferenceRecord:
 
 
 class BlockchainService:
-    """Talks to the three deployed contracts over JSON-RPC."""
+    """Talks to one network's deployed contracts over JSON-RPC."""
+
+    # Public RPC providers cap eth_getLogs ranges; stay well below the caps.
+    LOG_CHUNK_BLOCKS = 500
+    LOG_RETRIES = 3
+    LOG_RETRY_BACKOFF_S = 0.5
 
     def __init__(
         self,
-        rpc_url: Optional[str] = None,
+        *,
+        context: Optional[NetworkContext] = None,
         private_key: Optional[str] = None,
         wallet: Optional[WalletIdentity] = None,
+        web3: Optional[Web3] = None,
+        sleep: Callable[[float], None] = time.sleep,
     ):
         if private_key and wallet:
             raise ValueError("Pass either private_key or wallet, not both")
-
-        self.w3 = Web3(Web3.HTTPProvider(rpc_url or Config.RPC_URL))
+        self.ctx = context or Config.CONTEXT
+        self.profile = self.ctx.profile
+        self._sleep = sleep
+        self.w3 = web3 or Web3(
+            Web3.HTTPProvider(
+                self.ctx.rpc_url,
+                request_kwargs={"timeout": self.ctx.tx.rpc_request_timeout_s},
+            )
+        )
         self.wallet = wallet
         self._last_receipt = None
         self._role_ids: Dict[str, bytes] = {}
@@ -148,243 +362,280 @@ class BlockchainService:
             self._private_key = None
             self.address = Web3.to_checksum_address(wallet.address)
         else:
-            self._private_key = private_key or Config.PRIVATE_KEY
+            self._private_key = private_key or self.ctx.signing_key.reveal()
+            self.ctx.check_signing_key(self._private_key)
             if not self._private_key:
                 raise ValueError("A signing key or wallet identity is required")
             self.address = self.w3.eth.account.from_key(self._private_key).address
 
-        self.access = self._load_contract("AccessRegistry", Config.ACCESS_ADDRESS)
-        self.registry = self._load_contract(
-            "AIModelRegistry", Config.REGISTRY_ADDRESS
-        )
-        self.audit = self._load_contract("ModelAudit", Config.AUDIT_ADDRESS)
-        self.inference = self._load_contract(
-            "InferenceStore", Config.INFERENCE_ADDRESS
-        )
+        self.deployment = self.ctx.require_deployment()
+        abis = {name: self._read_abi(name) for name in (
+            "AccessRegistry", "AIModelRegistry", "ModelAudit", "InferenceStore")}
+        self.access = self._contract(self.deployment.access, abis["AccessRegistry"])
+        self.registry = self._contract(self.deployment.registry, abis["AIModelRegistry"])
+        self.audit = self._contract(self.deployment.audit, abis["ModelAudit"])
+        self.inference = self._contract(self.deployment.inference, abis["InferenceStore"])
+        self._errors = _error_selectors(list(abis.values()))
 
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
 
-    def _load_contract(self, name: str, address: str):
-        if not address:
-            logger.warning("No address configured for %s", name)
-            return None
-        abi = self._read_abi(name)
-        return self.w3.eth.contract(
-            address=Web3.to_checksum_address(address), abi=abi
-        )
+    def _contract(self, address: str, abi: list):
+        return self.w3.eth.contract(address=Web3.to_checksum_address(address), abi=abi)
 
     def _read_abi(self, contract_name: str) -> list:
-        import json
-
-        artifact_path = (
-            Config.ARTIFACTS_DIR
-            / "contracts"
-            / f"{contract_name}.sol"
-            / f"{contract_name}.json"
-        )
-        with open(artifact_path) as f:
-            return json.load(f)["abi"]
-
-    def build_transaction(
-        self, fn, from_address: Optional[str] = None
-    ) -> Dict[str, Any]:
-        """Build a contract transaction for a local or future external signer."""
-        sender = Web3.to_checksum_address(from_address or self.address)
-        return fn.build_transaction(
-            {
-                "from": sender,
-                "nonce": self.w3.eth.get_transaction_count(sender, "pending"),
-                "gas": 3_000_000,
-                "gasPrice": self.w3.eth.gas_price,
-                "chainId": self.w3.eth.chain_id,
-            }
-        )
-
-    def _send_tx(self, fn) -> TxReceiptInfo:
-        """Build, sign and send a contract call; capture gas + timing."""
-        if not self._private_key:
-            raise RuntimeError(
-                "This wallet is externally managed. Build the transaction and "
-                "ask its provider (for example MetaMask) to sign it."
-            )
-
-        t0 = time.perf_counter()
-        tx = self.build_transaction(fn)
-        signed = self.w3.eth.account.sign_transaction(tx, self._private_key)
-        t_signed = time.perf_counter()
-
-        tx_hash = self.w3.eth.send_raw_transaction(signed.raw_transaction)
-        t_submitted = time.perf_counter()
-
-        receipt = self.w3.eth.wait_for_transaction_receipt(tx_hash)
-        t_mined = time.perf_counter()
-
-        effective_gas_price = receipt.get("effectiveGasPrice") or self.w3.eth.gas_price
-        gas_used = receipt.get("gasUsed", 0)
-        info = TxReceiptInfo(
-            tx_hash=tx_hash.hex(),
-            block_number=receipt.blockNumber,
-            gas_used=gas_used,
-            effective_gas_price=effective_gas_price,
-            tx_cost_wei=gas_used * effective_gas_price,
-            sign_ms=(t_signed - t0) * 1000,
-            submit_ms=(t_submitted - t_signed) * 1000,
-            mined_ms=(t_mined - t_submitted) * 1000,
-            total_ms=(t_mined - t0) * 1000,
-        )
-        logger.info(
-            "TX %s mined in block %s (gas=%s)",
-            info.tx_hash, info.block_number, info.gas_used,
-        )
-        self._last_receipt = receipt
-        return info
-
-    def wait_for_transaction(
-        self, tx_hash: str, timeout: int = 120
-    ) -> TxReceiptInfo:
-        """Wait for a browser-submitted transaction and retain its receipt."""
-        tx_hash = _tx_hash_hex(tx_hash)
-        t0 = time.perf_counter()
-        receipt = self.w3.eth.wait_for_transaction_receipt(tx_hash, timeout=timeout)
-        elapsed = (time.perf_counter() - t0) * 1000
-        if not receipt_succeeded(receipt):
-            raise RuntimeError(f"Transaction reverted: {tx_hash}")
-        effective_gas_price = receipt.get("effectiveGasPrice") or self.w3.eth.gas_price
-        gas_used = receipt.get("gasUsed", 0)
-        self._last_receipt = receipt
-        return TxReceiptInfo(
-            tx_hash=tx_hash,
-            block_number=receipt.blockNumber,
-            gas_used=gas_used,
-            effective_gas_price=effective_gas_price,
-            tx_cost_wei=gas_used * effective_gas_price,
-            sign_ms=0,
-            submit_ms=0,
-            mined_ms=elapsed,
-            total_ms=elapsed,
-        )
-
-    def find_sent_transaction(
-        self, tx: Dict[str, Any], *, lookback: int = 48
-    ) -> Optional[str]:
-        """Return the hash of a recently mined tx matching *tx*'s from/to/data.
-
-        Streamlit remounts the hidden wallet iframe on reruns. The iframe then
-        replays ``eth_sendTransaction``; MetaMask reports the replay as failed
-        (nonce already used) even though the first send already mined.
-        """
-        sender = str(tx.get("from") or "").lower()
-        to = str(tx.get("to") or "").lower()
-        data = canonical_calldata(tx.get("data", "0x"))
-        if not sender or not to or data == "0x":
-            return None
+        path = self.ctx.artifacts_dir / "contracts" / f"{contract_name}.sol" / f"{contract_name}.json"
         try:
-            latest = int(self.w3.eth.block_number)
-        except Exception:
-            return None
-        start = max(0, latest - lookback)
-        for block_num in range(latest, start - 1, -1):
-            try:
-                block = self.w3.eth.get_block(block_num, full_transactions=True)
-            except Exception:
-                continue
-            for mined in block.transactions or []:
-                try:
-                    mined_from = str(mined["from"] or "").lower()
-                    mined_to = str(mined["to"] or "").lower()
-                    mined_data = canonical_calldata(
-                        mined.get("input") or mined.get("data") or "0x"
-                    )
-                except Exception:
-                    continue
-                if mined_from == sender and mined_to == to and mined_data == data:
-                    return _tx_hash_hex(mined["hash"])
-        return None
+            with open(path, encoding="utf-8") as f:
+                return json.load(f)["abi"]
+        except FileNotFoundError as exc:
+            raise FileNotFoundError(
+                f"Missing ABI {path}. Compile the contracts first: npm run compile"
+            ) from exc
 
     @property
     def is_connected(self) -> bool:
         return self.w3.is_connected()
 
     # ------------------------------------------------------------------
+    # Transaction path
+    # ------------------------------------------------------------------
+
+    def _decode_custom_error(self, data: str) -> Optional[str]:
+        try:
+            raw = bytes.fromhex(data[2:] if data.startswith("0x") else data)
+        except ValueError:
+            return None
+        if len(raw) < 4 or raw[:4] not in self._errors:
+            return None
+        name, types = self._errors[raw[:4]]
+        try:
+            values = abi_decode(types, raw[4:])
+        except Exception:
+            return name
+        args = ", ".join(to_hex(v) if isinstance(v, bytes) else str(v) for v in values)
+        return f"{name}({args})"
+
+    def _revert_reason(self, exc: Exception) -> str:
+        data = getattr(exc, "data", None)
+        if isinstance(data, str):
+            decoded = self._decode_custom_error(data)
+            if decoded:
+                return decoded
+        message = getattr(exc, "message", None) or str(exc)
+        return self.ctx.redact(message)
+
+    def estimate_gas(self, call: ContractCall, sender: Optional[str] = None) -> int:
+        """Gas the node expects *call* to use. Raises if it would revert."""
+        sender = Web3.to_checksum_address(sender or self.address)
+        try:
+            return int(call.function.estimate_gas({"from": sender}))
+        except (ContractLogicError, Web3RPCError) as exc:
+            raise TransactionWouldRevert(self._revert_reason(exc), call.fn_name) from exc
+
+    def estimate_gas_limit(self, call: ContractCall, sender: Optional[str] = None) -> int:
+        return int(self.estimate_gas(call, sender) * self.ctx.tx.gas_limit_multiplier)
+
+    def fee_fields(self) -> Dict[str, int]:
+        """EIP-1559 fee fields when the chain has a base fee, else legacy."""
+        try:
+            base_fee = self.w3.eth.get_block("latest").get("baseFeePerGas")
+        except Exception:
+            base_fee = None
+        if base_fee is None:
+            return {"gasPrice": int(self.w3.eth.gas_price)}
+        try:
+            tip = int(self.w3.eth.max_priority_fee)
+        except Exception:
+            tip = 1_000_000_000  # 1 gwei
+        # 2x base fee survives several consecutive full blocks.
+        return {
+            "maxPriorityFeePerGas": tip,
+            "maxFeePerGas": int(base_fee) * 2 + tip,
+        }
+
+    def build_transaction(self, call: ContractCall) -> Dict[str, Any]:
+        """Full transaction (nonce, fees, gas) for the server-side signer."""
+        sender = self.address
+        return call.function.build_transaction(
+            {
+                "from": sender,
+                "nonce": self.w3.eth.get_transaction_count(sender, "pending"),
+                "gas": self.estimate_gas_limit(call, sender),
+                "chainId": self.profile.chain_id,
+                **self.fee_fields(),
+            }
+        )
+
+    def build_wallet_transaction(
+        self, call: ContractCall, from_address: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Transaction for a browser wallet: revert pre-check, no nonce/fees.
+
+        MetaMask picks nonce and fees itself, so they are not looked up here.
+        The estimate still runs, so the user is never asked to sign a call
+        the node already knows would revert.
+        """
+        sender = Web3.to_checksum_address(from_address or self.address)
+        self.estimate_gas(call, sender)
+        return {
+            "from": sender,
+            "to": call.to,
+            "data": call.calldata,
+            "chainId": self.profile.chain_id,
+            "value": 0,
+        }
+
+    def sign_and_submit(self, call: ContractCall) -> SubmittedTx:
+        """Build, sign and broadcast a contract call without waiting for it."""
+        if not self._private_key:
+            raise RuntimeError(
+                "This wallet is externally managed. Build the transaction and "
+                "ask its provider (for example MetaMask) to sign it."
+            )
+        t0 = time.perf_counter()
+        tx = self.build_transaction(call)
+        signed = self.w3.eth.account.sign_transaction(tx, self._private_key)
+        t_signed = time.perf_counter()
+        tx_hash = self.w3.eth.send_raw_transaction(signed.raw_transaction)
+        t_submitted = time.perf_counter()
+        return SubmittedTx(
+            tx_hash=to_hex(tx_hash),
+            nonce=int(tx["nonce"]),
+            gas_limit=int(tx["gas"]),
+            tx_type=2 if "maxFeePerGas" in tx else 0,
+            started_perf=t0,
+            signed_perf=t_signed,
+            submitted_perf=t_submitted,
+            submitted_unix=time.time(),
+        )
+
+    def wait_for_receipt(self, tx_hash: str, timeout_s: Optional[float] = None) -> Tuple[Any, float]:
+        """This network's receipt waiter (timeout and poll interval)."""
+        return wait_for_receipt(
+            self.w3,
+            to_hex(tx_hash),
+            timeout_s=timeout_s or self.ctx.tx.receipt_timeout_s,
+            poll_s=self.profile.receipt_poll_s,
+            sleep=self._sleep,
+        )
+
+    def _send_tx(self, call: ContractCall) -> TxReceiptInfo:
+        """Sign and send a contract call; capture gas, cost and timing."""
+        sent = self.sign_and_submit(call)
+        receipt, t_mined = self.wait_for_receipt(sent.tx_hash)
+        self._last_receipt = receipt
+        if not receipt_succeeded(receipt):
+            raise RuntimeError(f"Transaction reverted: {sent.tx_hash}")
+        info = TxReceiptInfo.from_receipt(
+            receipt,
+            sent.tx_hash,
+            sign_ms=sent.sign_ms,
+            submit_ms=sent.submit_ms,
+            mined_ms=(t_mined - sent.submitted_perf) * 1000,
+            total_ms=(t_mined - sent.started_perf) * 1000,
+        )
+        logger.info("TX %s mined in block %s (gas=%s)", info.tx_hash, info.block_number, info.gas_used)
+        return info
+
+    def wait_for_transaction(self, tx_hash: str, timeout: Optional[float] = None) -> TxReceiptInfo:
+        """Wait for a browser-submitted transaction and retain its receipt."""
+        tx_hash = to_hex(tx_hash)
+        t0 = time.perf_counter()
+        receipt, seen = self.wait_for_receipt(tx_hash, timeout)
+        elapsed = (seen - t0) * 1000
+        if not receipt_succeeded(receipt):
+            raise RuntimeError(f"Transaction reverted: {tx_hash}")
+        self._last_receipt = receipt
+        return TxReceiptInfo.from_receipt(receipt, tx_hash, mined_ms=elapsed, total_ms=elapsed)
+
+    def find_sent_transaction(self, tx: Dict[str, Any], *, after_block: int) -> Optional[str]:
+        """Hash of a transaction matching *tx* mined strictly after *after_block*.
+
+        Streamlit remounts the hidden wallet iframe on reruns. The iframe then
+        replays ``eth_sendTransaction``; MetaMask reports the replay as failed
+        (nonce already used) even though the first send already mined.
+
+        *after_block* is the latest block when the prompt opened. Anything in
+        it or before was mined before the prompt, so an identical earlier
+        transaction (on Anvil, often in exactly that block) never stands in
+        for the one being signed.
+        Every write to our contracts emits an event, so only transactions that
+        logged from the target contract are inspected.
+        """
+        sender = str(tx.get("from") or "").lower()
+        to = str(tx.get("to") or "").lower()
+        data = canonical_calldata(tx.get("data", "0x"))
+        if not sender or not to or data == "0x":
+            return None
+        start = max(int(after_block) + 1, self.deployment.deploy_block)
+        try:
+            latest = int(self.w3.eth.block_number)
+        except Exception:
+            return None
+        logs, _ = self._get_logs(start, latest, [Web3.to_checksum_address(to)])
+        seen = set()
+        for log in reversed(logs):
+            if int(log["blockNumber"]) < start:
+                continue
+            tx_hash = to_hex(log["transactionHash"])
+            if tx_hash in seen:
+                continue
+            seen.add(tx_hash)
+            try:
+                mined = self.w3.eth.get_transaction(tx_hash)
+            except Exception:
+                continue
+            if (
+                str(mined["from"] or "").lower() == sender
+                and str(mined["to"] or "").lower() == to
+                and canonical_calldata(mined.get("input") or mined.get("data") or "0x") == data
+            ):
+                return tx_hash
+        return None
+
+    # ------------------------------------------------------------------
     # AIModelRegistry
     # ------------------------------------------------------------------
 
-    def _register_model_fn(
+    def register_model_call(
         self,
         model_name: str,
         model_version: str,
         model_hash: str,
-        dataset_hash: str = "0x" + "00" * 32,
+        dataset_hash: str = ZERO_HASH,
         training_params: str = "{}",
         accuracy: int = 0,
         ipfs_cid: str = "",
         model_type: str = "",
         description: str = "",
-        provenance_hash: str = "0x" + "00" * 32,
+        provenance_hash: str = ZERO_HASH,
         metadata_uri: str = "",
-    ):
-        return self.registry.functions.registerModel(
+    ) -> ContractCall:
+        return ContractCall(self.registry, "registerModel", (
             model_name,
             model_version,
-            self._to_bytes32(model_hash),
-            self._to_bytes32(dataset_hash),
+            hash_to_bytes32(model_hash),
+            hash_to_bytes32(dataset_hash),
             training_params,
-            accuracy,
+            int(accuracy),
             ipfs_cid,
             model_type,
             description,
-            self._to_bytes32(provenance_hash),
+            hash_to_bytes32(provenance_hash),
             metadata_uri,
-        )
+        ))
 
     def build_register_model_transaction(
-        self,
-        model_name: str,
-        model_version: str,
-        model_hash: str,
-        dataset_hash: str = "0x" + "00" * 32,
-        training_params: str = "{}",
-        accuracy: int = 0,
-        ipfs_cid: str = "",
-        model_type: str = "",
-        description: str = "",
-        provenance_hash: str = "0x" + "00" * 32,
-        metadata_uri: str = "",
-        from_address: Optional[str] = None,
+        self, from_address: Optional[str] = None, **fields
     ) -> Dict[str, Any]:
-        fn = self._register_model_fn(
-            model_name, model_version, model_hash, dataset_hash,
-            training_params, accuracy, ipfs_cid, model_type, description,
-            provenance_hash, metadata_uri,
-        )
-        return self.build_transaction(fn, from_address)
+        return self.build_wallet_transaction(self.register_model_call(**fields), from_address)
 
-    def register_model(
-        self,
-        model_name: str,
-        model_version: str,
-        model_hash: str,
-        dataset_hash: str = "0x" + "00" * 32,
-        training_params: str = "{}",
-        accuracy: int = 0,
-        ipfs_cid: str = "",
-        model_type: str = "",
-        description: str = "",
-        provenance_hash: str = "0x" + "00" * 32,
-        metadata_uri: str = "",
-    ) -> Dict[str, Any]:
-        fn = self._register_model_fn(
-            model_name, model_version, model_hash, dataset_hash,
-            training_params, accuracy, ipfs_cid, model_type, description,
-            provenance_hash, metadata_uri,
-        )
-        info = self._send_tx(fn)
-        model_id = self._event_id(
-            self.registry, "ModelRegistered", "modelId", "modelCount"
-        )
-        return {"tx_hash": info.tx_hash, "model_id": model_id, "receipt": info}
+    def register_model(self, **fields) -> Dict[str, Any]:
+        info = self._send_tx(self.register_model_call(**fields))
+        return {"tx_hash": info.tx_hash, "model_id": self.model_id_from_last_receipt(),
+                "receipt": info}
 
     def get_model(self, model_id: int) -> ModelRecord:
         raw = self.registry.functions.getModel(model_id).call()
@@ -411,7 +662,7 @@ class BlockchainService:
 
     def verify_model_hash(self, model_id: int, model_hash: str) -> bool:
         return self.registry.functions.verifyModelHash(
-            model_id, self._to_bytes32(model_hash)
+            model_id, hash_to_bytes32(model_hash)
         ).call()
 
     def find_model_by_hash(self, query_hash: str) -> Optional[ModelRecord]:
@@ -441,7 +692,7 @@ class BlockchainService:
         return None
 
     # ------------------------------------------------------------------
-    # ModelAudit
+    # AccessRegistry
     # ------------------------------------------------------------------
 
     def _role_id(self, name: str) -> bytes:
@@ -470,19 +721,23 @@ class BlockchainService:
         self, address: str, from_address: Optional[str] = None
     ) -> Dict[str, Any]:
         """Prepare an unsigned role grant for an external wallet provider."""
-        account = Web3.to_checksum_address(address)
-        fn = self.access.functions.grantRole(self.get_auditor_role(), account)
-        return self.build_transaction(fn, from_address)
+        call = ContractCall(self.access, "grantRole", (
+            self.get_auditor_role(), Web3.to_checksum_address(address)))
+        return self.build_wallet_transaction(call, from_address)
 
     def build_revoke_auditor_transaction(
         self, address: str, from_address: Optional[str] = None
     ) -> Dict[str, Any]:
         """Prepare an unsigned role revocation for an external wallet provider."""
-        account = Web3.to_checksum_address(address)
-        fn = self.access.functions.revokeRole(self.get_auditor_role(), account)
-        return self.build_transaction(fn, from_address)
+        call = ContractCall(self.access, "revokeRole", (
+            self.get_auditor_role(), Web3.to_checksum_address(address)))
+        return self.build_wallet_transaction(call, from_address)
 
-    def _record_audit_fn(
+    # ------------------------------------------------------------------
+    # ModelAudit
+    # ------------------------------------------------------------------
+
+    def record_audit_call(
         self,
         model_id: int,
         audit_type: str,
@@ -490,49 +745,22 @@ class BlockchainService:
         score: int,
         report_hash: str,
         is_passed: bool,
-    ):
-        return self.audit.functions.recordAudit(
-            model_id,
-            audit_type,
-            result,
-            score,
-            self._to_bytes32(report_hash),
-            is_passed,
-        )
+    ) -> ContractCall:
+        return ContractCall(self.audit, "recordAudit", (
+            int(model_id), audit_type, result, int(score),
+            hash_to_bytes32(report_hash), bool(is_passed),
+        ))
 
     def build_record_audit_transaction(
-        self,
-        model_id: int,
-        audit_type: str,
-        result: str,
-        score: int,
-        report_hash: str,
-        is_passed: bool,
-        from_address: Optional[str] = None,
+        self, from_address: Optional[str] = None, **fields
     ) -> Dict[str, Any]:
         """Prepare an unsigned audit transaction for MetaMask or another wallet."""
-        fn = self._record_audit_fn(
-            model_id, audit_type, result, score, report_hash, is_passed
-        )
-        return self.build_transaction(fn, from_address)
+        return self.build_wallet_transaction(self.record_audit_call(**fields), from_address)
 
-    def record_audit(
-        self,
-        model_id: int,
-        audit_type: str,
-        result: str,
-        score: int,
-        report_hash: str,
-        is_passed: bool,
-    ) -> Dict[str, Any]:
-        fn = self._record_audit_fn(
-            model_id, audit_type, result, score, report_hash, is_passed
-        )
-        info = self._send_tx(fn)
-        audit_id = self._event_id(
-            self.audit, "AuditRecorded", "auditId", "auditCount"
-        )
-        return {"tx_hash": info.tx_hash, "audit_id": audit_id, "receipt": info}
+    def record_audit(self, **fields) -> Dict[str, Any]:
+        info = self._send_tx(self.record_audit_call(**fields))
+        return {"tx_hash": info.tx_hash, "audit_id": self.audit_id_from_last_receipt(),
+                "receipt": info}
 
     def get_audit(self, audit_id: int) -> AuditRecord:
         raw = self.audit.functions.getAudit(audit_id).call()
@@ -558,24 +786,9 @@ class BlockchainService:
     # InferenceStore
     # ------------------------------------------------------------------
 
-    def store_inference(
-        self, model_id: int, input_hash: str, output_hash: str
-    ) -> Dict[str, Any]:
-        fn = self._store_inference_fn(model_id, input_hash, output_hash)
-        info = self._send_tx(fn)
-        record_id = self._event_id(
-            self.inference, "RecordStored", "recordId", "recordCount"
-        )
-        return {"tx_hash": info.tx_hash, "record_id": record_id, "receipt": info}
-
-    def _store_inference_fn(
-        self, model_id: int, input_hash: str, output_hash: str
-    ):
-        return self.inference.functions.storeRecord(
-            int(model_id),
-            self._to_bytes32(input_hash),
-            self._to_bytes32(output_hash),
-        )
+    def store_inference_call(self, model_id: int, input_hash: str, output_hash: str) -> ContractCall:
+        return ContractCall(self.inference, "storeRecord", (
+            int(model_id), hash_to_bytes32(input_hash), hash_to_bytes32(output_hash)))
 
     def build_store_inference_transaction(
         self,
@@ -584,25 +797,22 @@ class BlockchainService:
         output_hash: str,
         from_address: Optional[str] = None,
     ) -> Dict[str, Any]:
-        return self.build_transaction(
-            self._store_inference_fn(model_id, input_hash, output_hash),
-            from_address,
-        )
+        return self.build_wallet_transaction(
+            self.store_inference_call(model_id, input_hash, output_hash), from_address)
+
+    def store_inference(self, model_id: int, input_hash: str, output_hash: str) -> Dict[str, Any]:
+        info = self._send_tx(self.store_inference_call(model_id, input_hash, output_hash))
+        return {"tx_hash": info.tx_hash, "record_id": self.record_id_from_last_receipt(),
+                "receipt": info}
 
     def model_id_from_last_receipt(self) -> int:
-        return self._event_id(
-            self.registry, "ModelRegistered", "modelId", "modelCount"
-        )
+        return self._event_id(self.registry, "ModelRegistered", "modelId", "modelCount")
 
     def audit_id_from_last_receipt(self) -> int:
-        return self._event_id(
-            self.audit, "AuditRecorded", "auditId", "auditCount"
-        )
+        return self._event_id(self.audit, "AuditRecorded", "auditId", "auditCount")
 
     def record_id_from_last_receipt(self) -> int:
-        return self._event_id(
-            self.inference, "RecordStored", "recordId", "recordCount"
-        )
+        return self._event_id(self.inference, "RecordStored", "recordId", "recordCount")
 
     def get_inference(self, record_id: int) -> InferenceRecord:
         raw = self.inference.functions.getRecord(record_id).call()
@@ -618,13 +828,9 @@ class BlockchainService:
     def get_inference_count(self) -> int:
         return self.inference.functions.recordCount().call()
 
-    def verify_inference(
-        self, record_id: int, input_hash: str, output_hash: str
-    ) -> bool:
+    def verify_inference(self, record_id: int, input_hash: str, output_hash: str) -> bool:
         return self.inference.functions.verifyRecord(
-            record_id,
-            self._to_bytes32(input_hash),
-            self._to_bytes32(output_hash),
+            record_id, hash_to_bytes32(input_hash), hash_to_bytes32(output_hash),
         ).call()
 
     # ------------------------------------------------------------------
@@ -632,51 +838,92 @@ class BlockchainService:
     # ------------------------------------------------------------------
 
     def get_block(self, block_identifier, full_transactions: bool = False) -> Dict[str, Any]:
-        block = self.w3.eth.get_block(block_identifier, full_transactions=full_transactions)
-        return dict(block)
+        return dict(self.w3.eth.get_block(block_identifier, full_transactions=full_transactions))
 
     def get_latest_block_number(self) -> int:
         return self.w3.eth.block_number
 
-    def collect_chain_events(self, from_block: int, to_block: int) -> Dict[int, List[Dict[str, Any]]]:
+    def _get_logs(
+        self, start: int, end: int, addresses: List[str]
+    ) -> Tuple[List[Any], List[Tuple[int, int]]]:
+        """``eth_getLogs`` in chunks, each retried with backoff.
+
+        Returns the logs plus the ranges that still failed after retries.
+        """
+        logs: List[Any] = []
+        failed: List[Tuple[int, int]] = []
+        for chunk_from in range(start, end + 1, self.LOG_CHUNK_BLOCKS):
+            chunk_to = min(chunk_from + self.LOG_CHUNK_BLOCKS - 1, end)
+            params = {"fromBlock": chunk_from, "toBlock": chunk_to, "address": addresses}
+            for attempt in range(self.LOG_RETRIES):
+                try:
+                    logs.extend(self.w3.eth.get_logs(params))
+                    break
+                except Exception as exc:
+                    if attempt + 1 == self.LOG_RETRIES:
+                        logger.warning(
+                            "eth_getLogs %s-%s failed after %s attempts: %s",
+                            chunk_from, chunk_to, self.LOG_RETRIES, self.ctx.redact(exc),
+                        )
+                        failed.append((chunk_from, chunk_to))
+                    else:
+                        self._sleep(self.LOG_RETRY_BACKOFF_S * 2 ** attempt)
+        return logs, failed
+
+    def collect_chain_events(self, from_block: int, to_block: int) -> ChainEvents:
         """Decode our contracts' events across a block range.
 
-        Returns ``{block_number: [event_descriptor, ...]}``. Each descriptor has
-        a ``kind`` ("model" / "inference" / "audit"), a short label, and the
-        decoded args. Used by the ledger visualisation to annotate blocks.
+        Each descriptor in ``by_block[n]`` has a ``kind`` ("model" /
+        "inference" / "audit"), a short label, the tx hash and the decoded
+        args. Nothing below the deployment block is queried.
         """
-        decoders = []
-        if self.registry is not None:
-            decoders.append(("model", self.registry.events.ModelRegistered, self._describe_model))
-        if self.inference is not None:
-            decoders.append(("inference", self.inference.events.RecordStored, self._describe_inference))
-        if self.audit is not None:
-            decoders.append(("audit", self.audit.events.AuditRecorded, self._describe_audit))
+        decoders = {}
+        for kind, contract, name, describe in (
+            ("model", self.registry, "ModelRegistered", self._describe_model),
+            ("inference", self.inference, "RecordStored", self._describe_inference),
+            ("audit", self.audit, "AuditRecorded", self._describe_audit),
+        ):
+            event = contract.events[name]()
+            topic = bytes(event_abi_to_log_topic(event.abi))
+            decoders[(contract.address.lower(), topic)] = (kind, event, describe)
 
-        out: Dict[int, List[Dict[str, Any]]] = {}
-        for block_num in range(max(from_block, 0), to_block + 1):
+        start = max(int(from_block), self.deployment.deploy_block, 0)
+        result = ChainEvents()
+        if start > to_block:
+            return result
+        addresses = sorted({address for address, _ in decoders}, key=str)
+        logs, result.failed_ranges = self._get_logs(
+            start, int(to_block), [Web3.to_checksum_address(a) for a in addresses])
+
+        entries = []
+        for log in logs:
+            topics = log.get("topics") or []
+            if not topics:
+                continue
+            key = (str(log["address"]).lower(), bytes(topics[0]))
+            if key not in decoders:
+                continue
+            kind, event, describe = decoders[key]
             try:
-                block = self.w3.eth.get_block(block_num, full_transactions=False)
+                decoded = event.process_log(log)
             except Exception:
                 continue
-            for tx_hash in block.transactions:
-                try:
-                    receipt = self.w3.eth.get_transaction_receipt(tx_hash)
-                except Exception:
-                    continue
-                for kind, event, describe in decoders:
-                    try:
-                        logs = event().process_receipt(receipt, errors=DISCARD)
-                    except Exception:
-                        logs = []
-                    for log in logs:
-                        out.setdefault(block_num, []).append({
-                            "kind": kind,
-                            "label": describe(log["args"]),
-                            "tx_hash": tx_hash.hex() if hasattr(tx_hash, "hex") else str(tx_hash),
-                            "args": {k: self._jsonable(v) for k, v in dict(log["args"]).items()},
-                        })
-        return out
+            args = dict(decoded["args"])
+            entries.append((
+                int(log["blockNumber"]),
+                int(log.get("transactionIndex", 0) or 0),
+                int(log.get("logIndex", 0) or 0),
+                {
+                    "kind": kind,
+                    "label": describe(args),
+                    "tx_hash": to_hex(log["transactionHash"]),
+                    "args": {k: self._jsonable(v) for k, v in args.items()},
+                },
+            ))
+        entries.sort(key=lambda e: (e[0], e[1], e[2]))
+        for block_num, _, _, descriptor in entries:
+            result.by_block.setdefault(block_num, []).append(descriptor)
+        return result
 
     @staticmethod
     def _describe_model(args) -> str:
@@ -719,7 +966,3 @@ class BlockchainService:
     @staticmethod
     def _hex(value) -> str:
         return value.hex() if isinstance(value, (bytes, bytearray)) else value
-
-    @staticmethod
-    def _to_bytes32(hex_str: str) -> bytes:
-        return hash_to_bytes32(hex_str)

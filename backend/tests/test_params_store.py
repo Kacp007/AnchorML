@@ -2,11 +2,11 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from core.config import Config
+from core.context import resolve_context
 from training.base import TrainingResult
 from training.params_store import (
     attach_registration,
@@ -18,6 +18,11 @@ from training.params_store import (
 
 MODEL_HASH = "a" * 64
 PROVENANCE_HASH = "d" * 64
+
+
+def isolated_context(directory, network="localhost"):
+    """A context whose local state lives under *directory* (never the real .env)."""
+    return resolve_context(network, environ={}, root=Path(directory))
 
 
 def _result(**overrides) -> TrainingResult:
@@ -40,7 +45,7 @@ def _result(**overrides) -> TrainingResult:
 class ParamsSnapshotTests(unittest.TestCase):
     def test_snapshot_is_readable_by_every_recorded_hash(self):
         with tempfile.TemporaryDirectory() as directory:
-            with patch.object(Config, "TRAINING_PARAMS_DIR", directory):
+            with Config.using(isolated_context(directory)):
                 write_params_snapshot(_result())
                 attach_registration(
                     MODEL_HASH, model_id=4, provenance_hash=PROVENANCE_HASH
@@ -58,7 +63,7 @@ class ParamsSnapshotTests(unittest.TestCase):
     def test_retraining_writes_a_separate_snapshot(self):
         other_hash = "f" * 64
         with tempfile.TemporaryDirectory() as directory:
-            with patch.object(Config, "TRAINING_PARAMS_DIR", directory):
+            with Config.using(isolated_context(directory)):
                 write_params_snapshot(_result())
                 write_params_snapshot(
                     _result(
@@ -93,6 +98,28 @@ class ParamDiffTests(unittest.TestCase):
         self.assertEqual(parse_onchain_params('{"epochs": 3}'), {"epochs": 3})
         self.assertIsNone(parse_onchain_params("not json"))
         self.assertIsNone(parse_onchain_params(""))
+
+
+class PerNetworkSnapshotTests(unittest.TestCase):
+    def test_networks_do_not_see_each_others_snapshots(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with Config.using(isolated_context(directory, "sepolia")):
+                write_params_snapshot(_result())
+                self.assertIsNotNone(read_params_snapshot(MODEL_HASH))
+            with Config.using(isolated_context(directory, "localhost")):
+                self.assertIsNone(read_params_snapshot(MODEL_HASH))
+
+    def test_localhost_still_reads_snapshots_written_before_namespacing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            legacy = Path(directory) / "training-params"
+            legacy.mkdir()
+            (legacy / f"params_{MODEL_HASH}.json").write_text(
+                '{"model_hash": "%s", "training_params": {"C": 2.0}}' % MODEL_HASH,
+                encoding="utf-8")
+            with Config.using(isolated_context(directory, "localhost")):
+                self.assertEqual(read_params_snapshot(MODEL_HASH)["training_params"]["C"], 2.0)
+            with Config.using(isolated_context(directory, "sepolia")):
+                self.assertIsNone(read_params_snapshot(MODEL_HASH))
 
 
 if __name__ == "__main__":

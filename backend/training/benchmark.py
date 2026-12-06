@@ -22,11 +22,16 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _telemetry_path(model_hash: str) -> Path:
+def _telemetry_name(model_hash: str) -> str:
     safe_hash = normalize_hash(model_hash)
     if not safe_hash or any(char not in "0123456789abcdef" for char in safe_hash):
         raise ValueError("model_hash must be a hexadecimal value")
-    return Path(Config.BENCHMARK_RESULTS_DIR) / f"training_{safe_hash}.json"
+    return f"training_{safe_hash}.json"
+
+
+def _telemetry_path(model_hash: str) -> Path:
+    """Where the active network's telemetry for *model_hash* is written."""
+    return Config.CONTEXT.state.benchmark_results.path(_telemetry_name(model_hash))
 
 
 def write_training_telemetry(
@@ -95,16 +100,17 @@ def update_registration_telemetry(
 def read_training_telemetry(model_hash: str) -> Optional[Dict[str, Any]]:
     """Read telemetry by model hash, returning ``None`` when unavailable."""
     try:
-        path = _telemetry_path(model_hash)
-        if path.exists():
+        path = Config.CONTEXT.state.benchmark_results.find(_telemetry_name(model_hash))
+        if path is not None:
             value = json.loads(path.read_text(encoding="utf-8"))
             return value if isinstance(value, dict) else None
-    except (OSError, ValueError, json.JSONDecodeError):
+    except (OSError, ValueError):
         return None
     return None
 
 
 def _write_json_atomic(path: Path, payload: Dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".tmp")
     temporary.write_text(
         json.dumps(payload, indent=2, sort_keys=True),

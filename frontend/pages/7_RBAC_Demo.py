@@ -32,7 +32,7 @@ def _finish_role_transaction() -> None:
     if tx_state.status == "pending":
         st.info("Confirm the role change in MetaMask.")
     elif tx_state.status == "error":
-        st.error(f"Role transaction rejected: {tx_state.error}")
+        st.error(f"Role transaction rejected: {friendly_error(tx_state.error)}")
     elif tx_state.status == "success":
         try:
             complete_wallet_receipt(tx_state.tx_hash, key="role-change")
@@ -58,7 +58,7 @@ hash_field("Transaction sender (msg.sender)", context.address)
 last_tx = st.session_state.get("rbac_last_tx")
 if last_tx:
     st.success(last_tx["message"])
-    hash_field("Transaction hash", last_tx["tx_hash"])
+    hash_field("Transaction hash", last_tx["tx_hash"], tx=True)
 
 st.divider()
 st.subheader("Manage AUDITOR_ROLE")

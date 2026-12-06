@@ -6,21 +6,42 @@ import path from "path";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const OUT_PATH = path.join(__dirname, "..", "deployed_addresses.json");
+const ROOT = path.join(__dirname, "..");
+const DEPLOYMENTS_DIR = path.join(ROOT, "deployments");
+// Legacy location, still written for the local node (older tooling reads it).
+const LEGACY_PATH = path.join(ROOT, "deployed_addresses.json");
+const LOCAL_NETWORKS = new Set(["localhost", "hardhat"]);
+const CONTRACTS = ["AccessRegistry", "AIModelRegistry", "ModelAudit", "InferenceStore"];
+// The network definition shared with the Python backend.
+const NETWORK_DEFS = JSON.parse(fs.readFileSync(path.join(ROOT, "networks.json"), "utf8")).networks;
 
-// With a persistent node (Anvil --state) the contracts survive restarts, so we
-// must NOT redeploy on every boot or we orphan all previously stored records.
-// Returns true when every recorded address still has bytecode on-chain.
-async function existingDeploymentIsLive(ethers) {
-  if (!fs.existsSync(OUT_PATH)) return false;
-  let saved;
-  try {
-    saved = JSON.parse(fs.readFileSync(OUT_PATH, "utf8"));
-  } catch {
-    return false;
+function deploymentPath(networkName) {
+  return path.join(DEPLOYMENTS_DIR, `${networkName}.json`);
+}
+
+function readSaved(networkName) {
+  const candidates = [deploymentPath(networkName)];
+  if (LOCAL_NETWORKS.has(networkName)) candidates.push(LEGACY_PATH);
+  for (const file of candidates) {
+    if (!fs.existsSync(file)) continue;
+    try {
+      return JSON.parse(fs.readFileSync(file, "utf8"));
+    } catch {
+      return null;
+    }
   }
-  const names = ["AccessRegistry", "AIModelRegistry", "ModelAudit", "InferenceStore"];
-  for (const name of names) {
+  return null;
+}
+
+// With a persistent node (Anvil --state) or a public testnet the contracts
+// survive restarts, so we must NOT redeploy every time or we orphan all
+// previously stored records. Returns the saved deployment when every recorded
+// address still has bytecode on this chain.
+async function existingDeploymentIsLive(ethers, networkName, chainId) {
+  const saved = readSaved(networkName);
+  if (!saved) return false;
+  if (saved.chainId !== undefined && Number(saved.chainId) !== chainId) return false;
+  for (const name of CONTRACTS) {
     const addr = saved[name];
     if (!addr) return false;
     const code = await ethers.provider.getCode(addr);
@@ -40,68 +61,138 @@ async function existingDeploymentIsLive(ethers) {
   return saved;
 }
 
+// Upper-bound cost of deploying all four contracts at the current max fee.
+// The dependent contracts only store the registry address, so the deployer
+// address stands in for it while estimating.
+async function estimateDeploymentCost(ethers, deployer, initialAuditor) {
+  const fees = await ethers.provider.getFeeData();
+  const feePerGas = fees.maxFeePerGas ?? fees.gasPrice;
+  if (feePerGas === null || feePerGas === undefined) return null;
+  let gas = 0n;
+  for (const name of CONTRACTS) {
+    const factory = await ethers.getContractFactory(name, deployer);
+    const args = name === "AccessRegistry" ? [deployer.address, initialAuditor] : [deployer.address];
+    const tx = await factory.getDeployTransaction(...args);
+    gas += await ethers.provider.estimateGas({ ...tx, from: deployer.address });
+  }
+  return { gas, cost: gas * feePerGas };
+}
+
+async function deployContract(ethers, name, args) {
+  const factory = await ethers.getContractFactory(name);
+  const contract = await factory.deploy(...args);
+  await contract.waitForDeployment();
+  const receipt = await contract.deploymentTransaction().wait();
+  const address = await contract.getAddress();
+  console.log(`${name} deployed to: ${address} (block ${receipt.blockNumber}, gas ${receipt.gasUsed})`);
+  return { contract, address, receipt };
+}
+
 async function main() {
-  const networkName = process.env.HARDHAT_NETWORK ?? "hardhat";
-  const { ethers } = await hre.network.connect();
+  // Same precedence as the Python entry points: --network, else
+  // AI_AUDIT_NETWORK (process env, then .env, loaded by hardhat.config.js
+  // without overriding the env), else the in-process chain. Pass
+  // `--network hardhat` for an in-process smoke run.
+  const requested = hre.globalOptions?.network ?? (process.env.AI_AUDIT_NETWORK || undefined);
+  const params = requested ? { network: requested } : undefined;
+  // getOrCreate() replaces the deprecated connect() in newer Hardhat 3 releases.
+  const connection = hre.network.getOrCreate
+    ? await hre.network.getOrCreate(params)
+    : await hre.network.connect(params);
+  const { ethers } = connection;
+  const networkName = connection.networkName;
+  const chainId = Number((await ethers.provider.getNetwork()).chainId);
+  // The in-process EDR chain (no --network) is thrown away when the script
+  // exits, so it is deployed to as a smoke test but never recorded.
+  const inProcess = connection.networkConfig?.type === "edr-simulated";
+  const isLocal = inProcess || LOCAL_NETWORKS.has(networkName);
+  console.log(`Network: ${networkName} (chainId ${chainId})`);
+  const def = NETWORK_DEFS[networkName];
+  if (def && Number(def.chain_id) !== chainId) {
+    throw new Error(
+      `${networkName} RPC reports chainId ${chainId}, but networks.json expects ${def.chain_id}. ` +
+      `Check ${def.rpc_env}.`
+    );
+  }
 
   // Skip deployment when live contracts already exist (unless FORCE_DEPLOY=1).
   if (process.env.FORCE_DEPLOY !== "1") {
-    const live = await existingDeploymentIsLive(ethers);
+    const live = await existingDeploymentIsLive(ethers, networkName, chainId);
     if (live) {
       console.log("Live contracts already deployed - reusing addresses:");
-      console.log("  AccessRegistry: ", live.AccessRegistry);
-      console.log("  AIModelRegistry:", live.AIModelRegistry);
-      console.log("  ModelAudit:     ", live.ModelAudit);
-      console.log("  InferenceStore: ", live.InferenceStore);
+      for (const name of CONTRACTS) console.log(`  ${name.padEnd(16)} ${live[name]}`);
       console.log("(set FORCE_DEPLOY=1 to redeploy fresh contracts)");
+      // Migrate a legacy deployed_addresses.json into deployments/<network>.json.
+      const outPath = deploymentPath(networkName);
+      if (!fs.existsSync(outPath)) {
+        fs.mkdirSync(DEPLOYMENTS_DIR, { recursive: true });
+        const migrated = { ...live, network: networkName, chainId, deployBlock: live.deployBlock ?? 0 };
+        fs.writeFileSync(outPath, JSON.stringify(migrated, null, 2));
+        console.log("Addresses recorded in", outPath);
+      }
       return;
     }
   }
 
-  const [deployer, demoAuditor] = await ethers.getSigners();
+  const signers = await ethers.getSigners();
+  const deployer = signers[0];
+  // Locally account #1 is the demo auditor. A testnet has a single funded
+  // key, so the deployer doubles as the initial auditor unless INITIAL_AUDITOR
+  // names another address (for example a MetaMask account).
+  const initialAuditor =
+    process.env.INITIAL_AUDITOR || (signers[1] ? signers[1].address : deployer.address);
   console.log("Deploying contracts with account:", deployer.address);
+  const balance = await ethers.provider.getBalance(deployer.address);
+  console.log("Deployer balance:", ethers.formatEther(balance), "ETH");
+  if (!isLocal) {
+    const estimate = await estimateDeploymentCost(ethers, deployer, initialAuditor);
+    if (estimate) {
+      console.log(
+        `Estimated deployment: ${estimate.gas} gas, up to ${ethers.formatEther(estimate.cost)} ETH`
+      );
+    }
+    const needed = estimate ? estimate.cost : 1n;
+    if (balance < needed) {
+      throw new Error(
+        `Deployer ${deployer.address} has ${ethers.formatEther(balance)} ETH on ${networkName}, ` +
+        `below the estimated ${estimate ? ethers.formatEther(estimate.cost) : "non-zero"} ETH ` +
+        `deployment cost. Fund it from a faucet first.`
+      );
+    }
+  }
 
-  // Deploy the shared role registry. Account #0 is admin+auditor, account #1
-  // is the initial auditor; both can be imported into MetaMask for local tests.
-  const AccessRegistry = await ethers.getContractFactory("AccessRegistry");
-  const access = await AccessRegistry.deploy(deployer.address, demoAuditor.address);
-  await access.waitForDeployment();
-  const accessAddress = await access.getAddress();
-  console.log("AccessRegistry deployed to:", accessAddress);
-  console.log("Initial AUDITOR_ROLE granted to:", demoAuditor.address);
-
-  // Deploy AIModelRegistry
-  const AIModelRegistry = await ethers.getContractFactory("AIModelRegistry");
-  const registry = await AIModelRegistry.deploy(accessAddress);
-  await registry.waitForDeployment();
-  const registryAddress = await registry.getAddress();
-  console.log("AIModelRegistry deployed to:", registryAddress);
-
-  // Deploy ModelAudit
-  const ModelAudit = await ethers.getContractFactory("ModelAudit");
-  const audit = await ModelAudit.deploy(accessAddress);
-  await audit.waitForDeployment();
-  const auditAddress = await audit.getAddress();
-  console.log("ModelAudit deployed to:", auditAddress);
-  // Deploy InferenceStore
-  const InferenceStore = await ethers.getContractFactory("InferenceStore");
-  const inference = await InferenceStore.deploy(accessAddress);
-  await inference.waitForDeployment();
-  const inferenceAddress = await inference.getAddress();
-  console.log("InferenceStore deployed to:", inferenceAddress);
+  // The deployer is admin + auditor; initialAuditor also gets AUDITOR_ROLE.
+  const access = await deployContract(ethers, "AccessRegistry", [deployer.address, initialAuditor]);
+  console.log("Initial AUDITOR_ROLE granted to:", initialAuditor);
+  const registry = await deployContract(ethers, "AIModelRegistry", [access.address]);
+  const audit = await deployContract(ethers, "ModelAudit", [access.address]);
+  const inference = await deployContract(ethers, "InferenceStore", [access.address]);
 
   const addresses = {
-    AccessRegistry: accessAddress,
-    AIModelRegistry: registryAddress,
-    ModelAudit: auditAddress,
-    InferenceStore: inferenceAddress,
+    AccessRegistry: access.address,
+    AIModelRegistry: registry.address,
+    ModelAudit: audit.address,
+    InferenceStore: inference.address,
     deployer: deployer.address,
+    initialAuditor,
     network: networkName,
+    chainId,
+    deployBlock: Number(access.receipt.blockNumber),
     timestamp: new Date().toISOString()
   };
 
-  fs.writeFileSync(OUT_PATH, JSON.stringify(addresses, null, 2));
-  console.log("\nAddresses written to", OUT_PATH);
+  if (inProcess) {
+    console.log("\nIn-process chain: addresses not recorded (use --network localhost for Anvil).");
+    return;
+  }
+  fs.mkdirSync(DEPLOYMENTS_DIR, { recursive: true });
+  const outPath = deploymentPath(networkName);
+  fs.writeFileSync(outPath, JSON.stringify(addresses, null, 2));
+  console.log("\nAddresses written to", outPath);
+  if (isLocal) {
+    fs.writeFileSync(LEGACY_PATH, JSON.stringify(addresses, null, 2));
+    console.log("Addresses written to", LEGACY_PATH);
+  }
 }
 
 main()

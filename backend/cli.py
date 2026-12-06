@@ -11,7 +11,9 @@ import sys
 import click
 
 from core.blockchain import BlockchainService
+from core.config import activate_network, install_log_redaction
 from core.formatting import format_accuracy, format_timestamp
+from core.networks import PROFILES
 from inference import InferenceService
 from training import TrainingService, list_trainers, get_trainer_class
 
@@ -23,6 +25,7 @@ def _setup_logging(verbose: bool) -> None:
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
         datefmt="%H:%M:%S",
     )
+    install_log_redaction()
 
 
 def _bc() -> BlockchainService:
@@ -46,9 +49,18 @@ def _parse_params(raw: tuple) -> dict:
 
 @click.group()
 @click.option("-v", "--verbose", is_flag=True, help="Enable debug logging")
-def cli(verbose: bool):
+@click.option(
+    "--network",
+    type=click.Choice(list(PROFILES)),
+    default=None,
+    help="Chain to use (default: AI_AUDIT_NETWORK from the environment or .env, else localhost)",
+)
+def cli(verbose: bool, network: str):
     """AI Audit System -- blockchain-backed AI model auditing."""
     _setup_logging(verbose)
+    ctx = activate_network(network)
+    # stderr, so scripts parsing stdout are unaffected.
+    click.echo(ctx.describe(), err=True)
 
 
 # ------------------------------------------------------------------

@@ -33,11 +33,16 @@ class ParamDiffRow:
         return self.status == "match"
 
 
-def _snapshot_path(model_hash: str) -> Path:
+def _snapshot_name(model_hash: str) -> str:
     digest = normalize_hash(model_hash)
     if not digest or any(char not in "0123456789abcdef" for char in digest):
         raise ValueError("model_hash must be a hexadecimal value")
-    return Path(Config.TRAINING_PARAMS_DIR) / f"params_{digest}.json"
+    return f"params_{digest}.json"
+
+
+def _snapshot_path(model_hash: str) -> Path:
+    """Where the active network's snapshot for *model_hash* is written."""
+    return Config.CONTEXT.state.training_params.path(_snapshot_name(model_hash))
 
 
 def _utc_now() -> str:
@@ -115,10 +120,10 @@ def read_params_snapshot(query_hash: str) -> Optional[Dict[str, Any]]:
         return None
 
     try:
-        direct = _snapshot_path(target)
+        direct = Config.CONTEXT.state.training_params.find(_snapshot_name(target))
     except ValueError:
         return None
-    payload = _load(direct)
+    payload = _load(direct) if direct is not None else None
     if payload is not None:
         return payload
 
@@ -136,10 +141,7 @@ def read_params_snapshot(query_hash: str) -> Optional[Dict[str, Any]]:
 
 
 def _iter_snapshots():
-    directory = Path(Config.TRAINING_PARAMS_DIR)
-    if not directory.exists():
-        return
-    for path in sorted(directory.glob("params_*.json")):
+    for path in Config.CONTEXT.state.training_params.glob("params_*.json"):
         payload = _load(path)
         if payload is not None:
             yield payload

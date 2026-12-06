@@ -8,7 +8,6 @@ Also records the hardware/software environment so results are reproducible.
 import json
 import logging
 import os
-import statistics
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -17,8 +16,11 @@ from typing import Any, Dict, List, Optional
 
 from core.config import Config
 from core.hashing import sha256_bytes, sha256_text
+from core.stats import summarize
 
-GENERAL_BENCHMARK_FILE = "general_latest.json"
+# Name of the single, network-less file written before results were
+# namespaced per network (still read on the local network).
+LEGACY_GENERAL_BENCHMARK_FILE = "general_latest.json"
 
 logger = logging.getLogger(__name__)
 
@@ -33,28 +35,32 @@ class BenchmarkResult:
     extra: Dict = field(default_factory=dict)
 
     @property
+    def _times(self) -> Dict[str, Optional[float]]:
+        return summarize(self.times_ms)
+
+    @property
     def avg_ms(self) -> float:
-        return statistics.mean(self.times_ms) if self.times_ms else 0.0
+        return self._times["mean"] or 0.0
 
     @property
     def median_ms(self) -> float:
-        return statistics.median(self.times_ms) if self.times_ms else 0.0
+        return self._times["median"] or 0.0
 
     @property
     def p95_ms(self) -> float:
-        return self._percentile(self.times_ms, 95)
+        return self._times["p95"] or 0.0
 
     @property
     def p99_ms(self) -> float:
-        return self._percentile(self.times_ms, 99)
+        return self._times["p99"] or 0.0
 
     @property
     def min_ms(self) -> float:
-        return min(self.times_ms) if self.times_ms else 0.0
+        return self._times["min"] or 0.0
 
     @property
     def max_ms(self) -> float:
-        return max(self.times_ms) if self.times_ms else 0.0
+        return self._times["max"] or 0.0
 
     @property
     def total_s(self) -> float:
@@ -62,19 +68,12 @@ class BenchmarkResult:
 
     @property
     def avg_gas(self) -> float:
-        return statistics.mean(self.gas_used) if self.gas_used else 0.0
+        return summarize(self.gas_used)["mean"] or 0.0
 
     @property
     def avg_cost_gwei(self) -> float:
-        return (statistics.mean(self.tx_cost_wei) / 1e9) if self.tx_cost_wei else 0.0
-
-    @staticmethod
-    def _percentile(values: List[float], p: int) -> float:
-        if not values:
-            return 0.0
-        sorted_t = sorted(values)
-        idx = min(int(len(sorted_t) * p / 100), len(sorted_t) - 1)
-        return sorted_t[idx]
+        mean = summarize(self.tx_cost_wei)["mean"]
+        return mean / 1e9 if mean is not None else 0.0
 
     def as_dict(self) -> Dict:
         data = {
@@ -97,6 +96,15 @@ class BenchmarkResult:
                 "avg_cost_gwei": round(self.avg_cost_gwei, 6),
             })
         return data
+
+
+def _collect_gas(res: Dict[str, Any], gas: List[int], cost: List[int]) -> None:
+    receipt = res.get("receipt")
+    if receipt is None:
+        return
+    gas.append(receipt.gas_used)
+    if receipt.tx_cost_wei is not None:  # unknown cost is skipped, not zero
+        cost.append(receipt.tx_cost_wei)
 
 
 def capture_hardware() -> Dict:
@@ -157,10 +165,7 @@ class Benchmark:
             t0 = time.perf_counter()
             res = self._bc.store_inference(1, dummy_in, dummy_out)
             times.append((time.perf_counter() - t0) * 1000)
-            receipt = res.get("receipt")
-            if receipt is not None:
-                gas.append(receipt.gas_used)
-                cost.append(receipt.tx_cost_wei)
+            _collect_gas(res, gas, cost)
 
         return BenchmarkResult(
             name="blockchain_store",
@@ -192,10 +197,7 @@ class Benchmark:
                 metadata_uri="bench://manifest",
             )
             times.append((time.perf_counter() - t0) * 1000)
-            receipt = res.get("receipt")
-            if receipt is not None:
-                gas.append(receipt.gas_used)
-                cost.append(receipt.tx_cost_wei)
+            _collect_gas(res, gas, cost)
 
         return BenchmarkResult(
             name="blockchain_register",
@@ -320,11 +322,16 @@ class Benchmark:
 
 
 def write_general_benchmark_results(results: Dict[str, Any]) -> Path:
-    """Persist the latest synthetic suite so Inspect can compare a real run."""
-    path = Path(Config.BENCHMARK_RESULTS_DIR) / GENERAL_BENCHMARK_FILE
+    """Persist the latest synthetic suite so Inspect can compare a real run.
+
+    One file per network: a registration is only ever compared with a
+    baseline measured on the same chain.
+    """
+    path = Config.CONTEXT.results.general_benchmark()
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "schema_version": "1",
+        "network": Config.NETWORK,
         "saved_at": datetime.now(timezone.utc).isoformat(),
         "hardware": capture_hardware(),
         "results": results,
@@ -339,12 +346,14 @@ def write_general_benchmark_results(results: Dict[str, Any]) -> Path:
 
 
 def read_latest_general_benchmark() -> Optional[Dict[str, Any]]:
-    """Return the last saved synthetic suite, or ``None`` when missing."""
-    path = Path(Config.BENCHMARK_RESULTS_DIR) / GENERAL_BENCHMARK_FILE
-    try:
-        if not path.exists():
-            return None
-        value = json.loads(path.read_text(encoding="utf-8"))
+    """Return the active network's last saved suite, or ``None`` when missing."""
+    results = Config.CONTEXT.results
+    for path in (results.general_benchmark(), results.legacy(LEGACY_GENERAL_BENCHMARK_FILE)):
+        if path is None or not path.exists():
+            continue
+        try:
+            value = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
         return value if isinstance(value, dict) else None
-    except (OSError, ValueError, json.JSONDecodeError):
-        return None
+    return None

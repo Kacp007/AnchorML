@@ -6,7 +6,7 @@ from typing import Any
 
 import streamlit as st
 
-from components.ui import friendly_error, get_bc
+from components.ui import explorer_link_md, friendly_error, get_bc
 from components.wallet import (
     begin_wallet_transaction,
     complete_wallet_receipt,
@@ -28,7 +28,7 @@ def render_automatic_audit_status() -> None:
         st.info("Confirm the automatic audit record in MetaMask.")
     elif tx_state.status == "error":
         st.session_state.pop(_PENDING_KEY, None)
-        st.error(f"Automatic audit transaction rejected: {tx_state.error}")
+        st.error(f"Automatic audit transaction rejected: {friendly_error(tx_state.error)}")
     elif tx_state.status == "success":
         try:
             receipt = complete_wallet_receipt(tx_state.tx_hash, key=_TX_KEY)
@@ -52,7 +52,7 @@ def render_automatic_audit_status() -> None:
             f"Audit #{completed['audit_id']} saved automatically after "
             f"{completed['operation']} "
             f"({'PASSED' if completed.get('passed') else 'FAILED'}). "
-            f"TX: `{completed['tx_hash']}`"
+            f"TX: `{completed['tx_hash']}` {explorer_link_md(completed['tx_hash'])}"
         )
 
 

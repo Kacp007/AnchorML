@@ -119,11 +119,25 @@ def get_bc(wallet=None):
     return _get_bc_for_wallet(wallet or get_active_wallet())
 
 
+def server_signing_allowed() -> bool:
+    """Whether the UI may sign with the server's operator key.
+
+    Only on the local dev chain. On a public network the operator key holds
+    real (testnet) ETH and ``msg.sender`` would not be the signed-in wallet,
+    so the UI never builds that signer there.
+    """
+    from core.config import Config
+
+    return not Config.IS_PUBLIC_NETWORK
+
+
 @st.cache_resource(show_spinner=False)
 def get_operator_bc():
-    """Server signer used only by repeatable multi-transaction benchmarks."""
+    """Local operator signer (Anvil account #0) for the UI benchmark only."""
     from core.blockchain import BlockchainService
 
+    if not server_signing_allowed():
+        raise RuntimeError("Server-side signing is disabled on public networks.")
     return BlockchainService()
 
 
@@ -254,26 +268,48 @@ def has_gpu() -> bool:
         return False
 
 
-def friendly_error(e: Exception) -> str:
-    """Turn common low-level errors into actionable messages."""
-    msg = str(e)
-    if "AccessControlUnauthorizedAccount" in msg:
+def friendly_error(e: object) -> str:
+    """Turn common low-level errors into actionable, secret-free messages.
+
+    Everything returned here is shown to the user, so it always passes
+    through the context's redaction (RPC URL keys, private keys, API keys).
+    """
+    from core.config import Config
+    from core.context import DeploymentError
+
+    msg = Config.redact(e)
+    if "AccessControlUnauthorizedAccount" in msg or "AuditorRoleRequired" in msg:
         return (
             "The active wallet does not have the required on-chain role. "
-            "Use the RBAC Demo page to grant it from the Admin wallet."
+            "Use the Access control page to grant it from the Admin wallet."
         )
+    if isinstance(e, DeploymentError):
+        return msg
+    if "would revert" in msg:
+        return f"The blockchain would reject this transaction, so it was not sent. {msg}"
     if "execution reverted" in msg or "Internal error" in msg:
         return (
             "The blockchain rejected the request -- most likely the ID does "
             "not exist. Check the Dashboard for valid IDs."
         )
     if "Connection refused" in msg or "Failed to establish" in msg:
-        return (
-            "Cannot reach the blockchain node. Start it with "
-            "`docker compose up -d anvil` and deploy the contracts "
-            "(`npx hardhat run scripts/deploy.js --network localhost`)."
-        )
+        return f"Cannot reach the blockchain node. {node_start_hint()}"
     return msg
+
+
+def node_start_hint() -> str:
+    """How to bring up / reach the node for the active network."""
+    from core.config import Config
+
+    if Config.IS_PUBLIC_NETWORK:
+        return (
+            f"Check `{Config.PROFILE.rpc_env}` in .env and that the contracts "
+            f"are deployed (`{Config.PROFILE.deploy_command}`)."
+        )
+    return (
+        "Start it with `docker compose up -d anvil` and deploy the contracts "
+        f"(`{Config.PROFILE.deploy_command}`)."
+    )
 
 
 def short_hash(value: str, head: int = 10, tail: int = 6) -> str:
@@ -285,10 +321,31 @@ def short_hash(value: str, head: int = 10, tail: int = 6) -> str:
     return f"{value[:head]}…{value[-tail:]}"
 
 
-def hash_field(label: str, value: str) -> None:
-    """Show a labelled, copyable hash/value (st.code has a built-in copy button)."""
+def explorer_tx_url(tx_hash: Optional[str]) -> Optional[str]:
+    """Block-explorer URL for *tx_hash* on the active network, if it has one."""
+    from core.config import Config
+
+    return Config.PROFILE.explorer_tx_url(tx_hash or "")
+
+
+def explorer_link_md(tx_hash: Optional[str]) -> str:
+    """Markdown link to the explorer, or an empty string on the local chain."""
+    url = explorer_tx_url(tx_hash)
+    return f"[view on explorer]({url})" if url else ""
+
+
+def hash_field(label: str, value: str, *, tx: bool = False) -> None:
+    """Show a labelled, copyable hash/value (st.code has a built-in copy button).
+
+    With ``tx=True`` the value is a transaction hash and gets an explorer link
+    on public networks.
+    """
     st.caption(label)
     st.code(value or "—", language=None)
+    if tx and value:
+        link = explorer_link_md(value)
+        if link:
+            st.markdown(link)
 
 
 def _format_param_value(value: Any) -> str:
@@ -347,16 +404,19 @@ def sidebar_status() -> None:
         try:
             bc = get_bc()
             connected = bc.is_connected
-        except Exception:
-            connected = False
-            bc = None
-
-        if not connected or bc is None:
-            st.error("Disconnected")
-            st.caption("Start the node: `docker compose up -d anvil`")
+        except Exception as exc:
+            st.error("Unavailable")
+            st.caption(friendly_error(exc))
             return
 
-        st.success("Connected")
+        if not connected:
+            st.error("Disconnected")
+            st.caption(node_start_hint())
+            return
+
+        from core.config import Config
+
+        st.success(f"Connected · {Config.PROFILE.display_name}")
         st.caption(f"Account `{short_hash(bc.address, 8, 6)}`")
         try:
             counts = (
@@ -382,8 +442,5 @@ def node_status(bc) -> bool:
     except Exception:
         connected = False
     if not connected:
-        st.error(
-            "Cannot connect to the blockchain node. Is it running? "
-            "Start it with `docker compose up -d anvil`."
-        )
+        st.error(f"Cannot connect to the blockchain node. {node_start_hint()}")
     return connected

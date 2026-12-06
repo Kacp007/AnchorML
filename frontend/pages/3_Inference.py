@@ -1,7 +1,5 @@
 """Inference -- send a query to AI and store the hash on-chain."""
 
-from pathlib import Path
-
 import bootstrap  # noqa: F401  -- sets sys.path (backend + frontend)
 
 import streamlit as st
@@ -40,7 +38,7 @@ def _identify_local_model(artifact_name: str, fingerprint: tuple):  # noqa: ARG0
     registered model or it does not. *fingerprint* only participates in the
     cache key, so retraining under the same name invalidates the lookup.
     """
-    digest = sha256_path(Path(Config.MODELS_DIR) / artifact_name)
+    digest = sha256_path(Config.CONTEXT.state.models.resolve(artifact_name))
     match = get_bc().find_model_by_hash(digest)
     if match is None:
         return digest, None, ""
@@ -67,7 +65,7 @@ def _submit_inference_record(result, model_id: int) -> None:
 
 def _artifact_fingerprint(artifact_name: str) -> tuple:
     """Cheap change detector for a model file or directory."""
-    path = Path(Config.MODELS_DIR) / artifact_name
+    path = Config.CONTEXT.state.models.resolve(artifact_name)
     if path.is_dir():
         stats = sorted(
             (p.stat().st_mtime_ns, p.stat().st_size) for p in path.rglob("*") if p.is_file()
@@ -127,7 +125,10 @@ if backend == "huggingface":
 elif backend == "local":
     local_models = InferenceService.list_local_models()
     if not local_models:
-        st.warning("No trained models found in `./models/`. Train one first on the Train page.")
+        st.warning(
+            f"No trained models found for {Config.PROFILE.display_name}. "
+            "Train one first on the Train page."
+        )
     else:
         local_model_path = st.selectbox(
             "Trained model",
@@ -183,7 +184,7 @@ if backend == "local" and local_model_path:
                 f"will be an unverified claim."
             )
     except Exception as exc:
-        st.caption(f"Could not check this artifact against the registry: {exc}")
+        st.caption(f"Could not check this artifact against the registry: {friendly_error(exc)}")
 elif backend in ("huggingface", "openai"):
     st.info(
         "This backend runs a model hosted elsewhere, so nothing about it can "
@@ -289,7 +290,7 @@ if result:
         hash_field("Input hash (SHA-256)", result.input_hash)
         hash_field("Output hash (SHA-256)", result.output_hash)
     with col2:
-        hash_field("TX hash", result.tx_hash or "")
+        hash_field("TX hash", result.tx_hash or "", tx=True)
         hash_field("Record ID", str(result.record_id or ""))
 
     if result.record_id:

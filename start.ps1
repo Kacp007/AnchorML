@@ -1,16 +1,43 @@
 # ============================================================
 #  AI Audit System - full startup script
 #  Usage:  .\start.ps1
+#          .\start.ps1 -Network sepolia
 #  Flags:  -SkipTests   skip contract tests
 #          -SkipDeploy  skip deployment (use existing addresses)
+#          -Network     a key of networks.json: localhost (Anvil in Docker),
+#                       sepolia or baseSepolia (public testnets; see
+#                       README.md). Omitted: AI_AUDIT_NETWORK from the
+#                       environment, else from .env, else localhost (the same
+#                       precedence as the Python entry points).
+#  The network applies to this run only: the shell's AI_AUDIT_NETWORK is
+#  restored on exit.
 # ============================================================
 param(
     [switch]$SkipTests,
-    [switch]$SkipDeploy
+    [switch]$SkipDeploy,
+    [string]$Network = ""
 )
 
 $ErrorActionPreference = "Stop"
 $Root = $PSScriptRoot
+
+# networks.json is the single network definition (shared with Hardhat and the
+# Python backend), so the accepted names come from it rather than a fixed list.
+if (-not $Network) { $Network = $env:AI_AUDIT_NETWORK }
+$EnvFile = Join-Path $Root ".env"
+if (-not $Network -and (Test-Path $EnvFile)) {
+    $line = Select-String -Path $EnvFile -Pattern '^\s*AI_AUDIT_NETWORK\s*=\s*(.*?)\s*$' | Select-Object -Last 1
+    if ($line) { $Network = $line.Matches[0].Groups[1].Value.Trim('"', "'") }
+}
+if (-not $Network) { $Network = "localhost" }
+$NetworkDefs = (Get-Content (Join-Path $Root "networks.json") -Raw | ConvertFrom-Json).networks
+$NetworkDef = $NetworkDefs.$Network
+if ($null -eq $NetworkDef) {
+    $known = ($NetworkDefs.PSObject.Properties.Name) -join ", "
+    Write-Host "Unknown network '$Network'. Choose one of: $known" -ForegroundColor Red
+    exit 1
+}
+$IsLocal = -not $NetworkDef.is_public
 
 # --- helpers -----------------------------------------------------------------
 function Write-Step($msg) { Write-Host "`n==> $msg" -ForegroundColor Cyan }
@@ -35,9 +62,12 @@ function Wait-Rpc {
     return $false
 }
 
+$PrevNetwork = $env:AI_AUDIT_NETWORK
+Push-Location $Root
+try {
+
 # --- 1. compile --------------------------------------------------------------
 Write-Step "Compiling contracts"
-Push-Location $Root
 # Native tools (npx/hardhat) can write warnings to stderr; with EAP=Stop + 2>&1
 # that would abort the script on success, so relax it and rely on the exit code.
 $prevEAP = $ErrorActionPreference
@@ -62,9 +92,14 @@ if (-not $SkipTests) {
     Write-Host "    [SKIP] Tests skipped (-SkipTests)" -ForegroundColor Yellow
 }
 
+# The Python backend and frontend pick the chain from this variable; the
+# finally block below restores the shell's previous value.
+$env:AI_AUDIT_NETWORK = $Network
+
 # --- 3. start persistent Anvil node (Docker) ---------------------------------
 # Anvil persists chain state to a Docker volume (--state), so registered models
 # and inference records survive restarts. (Hardhat's node is in-memory only.)
+if ($IsLocal) {
 Write-Step "Starting persistent Anvil node via Docker (port 8545)"
 
 # Always run `up -d` so a changed docker-compose.yml recreates the container.
@@ -77,25 +112,32 @@ $ErrorActionPreference = $prevEAP
 if ($composeExit -ne 0) { Write-Fail "Failed to start Anvil container (exit $composeExit)" }
 
 Write-Host "    Waiting for JSON-RPC (eth_blockNumber)…" -ForegroundColor DarkGray
-$nodeReady = Wait-Rpc -TimeoutSec 60
+$nodeReady = Wait-Rpc -Url $NetworkDef.default_rpc_url -TimeoutSec 60
 if (-not $nodeReady) {
     Write-Fail "Anvil did not respond to JSON-RPC within 60 s (check: docker logs ai-audit-anvil)"
 }
 Write-OK "Node is up and accepting RPC (container ai-audit-anvil)"
+} else {
+    Write-Step "Using public network '$($NetworkDef.display_name)' (no local node)"
+    Write-Host "    $($NetworkDef.rpc_env) and TESTNET_PRIVATE_KEY come from .env or the Hardhat keystore." -ForegroundColor DarkGray
+}
 
 # --- 4. deploy ---------------------------------------------------------------
 if (-not $SkipDeploy) {
-    Write-Step "Deploying contracts to localhost"
+    Write-Step "Deploying contracts to $Network"
     # Hardhat may emit warnings to stderr; relax error handling and use exit code.
     $prevEAP = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
-    npx hardhat run scripts/deploy.js --network localhost 2>&1 | ForEach-Object { Write-Host "    $_" }
+    npx hardhat run scripts/deploy.js --network $Network 2>&1 | ForEach-Object { Write-Host "    $_" }
     $deployExit = $LASTEXITCODE
     $ErrorActionPreference = $prevEAP
     if ($deployExit -ne 0) { Write-Fail "Deployment failed (exit $deployExit)" }
 
-    $addrFile = Join-Path $Root "deployed_addresses.json"
-    if (Test-Path $addrFile) {
+    # The backend reads deployments/<network>.json directly; .env only mirrors
+    # the local deployment for older tooling.
+    $addrFile = Join-Path $Root "deployments\localhost.json"
+    if (-not (Test-Path $addrFile)) { $addrFile = Join-Path $Root "deployed_addresses.json" }
+    if ($IsLocal -and (Test-Path $addrFile)) {
         $addrs = Get-Content $addrFile | ConvertFrom-Json
         $envFile = Join-Path $Root ".env"
         $envContent = Get-Content $envFile -Raw
@@ -117,8 +159,17 @@ if (-not $SkipDeploy) {
 }
 
 # --- 5. launch streamlit -----------------------------------------------------
-Write-Step "Launching Streamlit app"
+Write-Step "Launching Streamlit app (network: $Network)"
 Write-Host "    Press Ctrl+C to stop." -ForegroundColor DarkGray
 streamlit run (Join-Path $Root "frontend\app.py")
 
-Pop-Location
+} finally {
+    # Leave the shell as it was: later commands must not be pinned to this
+    # run's network.
+    if ($null -eq $PrevNetwork) {
+        Remove-Item Env:AI_AUDIT_NETWORK -ErrorAction SilentlyContinue
+    } else {
+        $env:AI_AUDIT_NETWORK = $PrevNetwork
+    }
+    Pop-Location
+}

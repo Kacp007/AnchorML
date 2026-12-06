@@ -1,72 +1,146 @@
 """
-Centralised configuration loaded from environment / .env file.
+``Config``: a thin facade over the active network context.
+
+The context (``core.context.NetworkContext``) is resolved once at import from
+the process environment and the root ``.env``. Entry points that take a
+``--network`` flag call :func:`activate_network` before building services;
+nothing else should switch networks inside a running process.
+
+New code should take a context explicitly. ``Config`` keeps the old
+attribute names so existing callers keep working.
 """
 
-import os
+from __future__ import annotations
+
+import contextlib
+import logging
 from pathlib import Path
+from typing import Iterator, Optional
 
-from dotenv import load_dotenv
-
-# backend/core/config.py -> parents[2] is the repository root.
-_PROJECT_ROOT = Path(__file__).resolve().parents[2]
-
-load_dotenv(_PROJECT_ROOT / ".env")
+from core.context import NetworkContext, resolve_context
+from core.networks import NetworkProfile
 
 
 class Config:
-    PROJECT_ROOT: Path = _PROJECT_ROOT
+    CONTEXT: NetworkContext
+    PROJECT_ROOT: Path
 
-    # Blockchain
-    RPC_URL: str = os.getenv("RPC_URL", "http://127.0.0.1:8545")
-    PRIVATE_KEY: str = os.getenv(
-        "PRIVATE_KEY",
-        "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",  # Hardhat account #0
-    )
-    CHAIN_ID: int = int(os.getenv("CHAIN_ID", "1337"))
-    SIWE_DOMAIN: str = os.getenv("SIWE_DOMAIN", "localhost:8501")
-    SIWE_URI: str = os.getenv("SIWE_URI", "http://localhost:8501")
-    SIWE_SESSION_MINUTES: int = int(os.getenv("SIWE_SESSION_MINUTES", "60"))
+    # Network selection
+    NETWORK: str
+    PROFILE: NetworkProfile
+    IS_PUBLIC_NETWORK: bool
+    CHAIN_ID: int
+    RPC_URL: str  # server side only: may embed a provider API key
 
-    # Contract addresses (populated after deployment via deployed_addresses.json)
-    ACCESS_ADDRESS: str = os.getenv("ACCESS_ADDRESS", "")
-    REGISTRY_ADDRESS: str = os.getenv("REGISTRY_ADDRESS", "")
-    AUDIT_ADDRESS: str = os.getenv("AUDIT_ADDRESS", "")
-    INFERENCE_ADDRESS: str = os.getenv("INFERENCE_ADDRESS", "")
+    # Sign-in with Ethereum
+    SIWE_DOMAIN: str
+    SIWE_URI: str
+    SIWE_SESSION_MINUTES: int
+
+    # Transaction handling
+    TX_RECEIPT_TIMEOUT: float
+    FINALITY_TIMEOUT: float
+
+    # Deployment
+    DEPLOY_BLOCK: int
+    DEPLOYMENT_FILE: str
 
     # AI / ML
-    HUGGINGFACE_TOKEN: str = os.getenv("HUGGINGFACE_TOKEN", "")
-    OPENAI_API_KEY: str = os.getenv("OPENAI_API_KEY", "")
-    # Default OpenAI chat model used by the ChatGPT inference backend.
-    OPENAI_MODEL: str = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+    HUGGINGFACE_TOKEN: str
+    OPENAI_API_KEY: str
+    OPENAI_MODEL: str  # default chat model of the ChatGPT inference backend
+    HF_HUB_USER: str  # Hugging Face Hub user for optional model pushes
 
-    # Hugging Face Hub (optional model push)
-    HF_HUB_USER: str = os.getenv("HF_HUB_USER", "")
-
-    # Paths
-    MODELS_DIR: str = os.getenv("MODELS_DIR", str(_PROJECT_ROOT / "models"))
-    MANIFESTS_DIR: str = os.getenv("MANIFESTS_DIR", str(_PROJECT_ROOT / "manifests"))
-    BENCHMARK_RESULTS_DIR: str = os.getenv(
-        "BENCHMARK_RESULTS_DIR", str(_PROJECT_ROOT / "benchmark-results")
-    )
-    TRAINING_PARAMS_DIR: str = os.getenv(
-        "TRAINING_PARAMS_DIR", str(_PROJECT_ROOT / "training-params")
-    )
-    ARTIFACTS_DIR: Path = _PROJECT_ROOT / "artifacts"
+    # Per-network local state (write locations; see CONTEXT.state for reads)
+    MODELS_DIR: str
+    MANIFESTS_DIR: str
+    BENCHMARK_RESULTS_DIR: str
+    TRAINING_PARAMS_DIR: str
+    ARTIFACTS_DIR: Path
 
     @classmethod
-    def load_deployed_addresses(cls) -> None:
-        """Read contract addresses from deployed_addresses.json when available."""
-        import json
+    def activate(cls, ctx: NetworkContext) -> NetworkContext:
+        """Make *ctx* the process-wide context behind every attribute."""
+        s = ctx.setting
+        cls.CONTEXT = ctx
+        cls.PROJECT_ROOT = ctx.root
+        cls.NETWORK = ctx.network
+        cls.PROFILE = ctx.profile
+        cls.IS_PUBLIC_NETWORK = ctx.profile.is_public
+        cls.CHAIN_ID = ctx.profile.chain_id
+        cls.RPC_URL = ctx.rpc_url
+        cls.SIWE_DOMAIN = s("SIWE_DOMAIN", "localhost:8501")
+        cls.SIWE_URI = s("SIWE_URI", "http://localhost:8501")
+        cls.SIWE_SESSION_MINUTES = int(s("SIWE_SESSION_MINUTES", "60"))
+        cls.TX_RECEIPT_TIMEOUT = ctx.tx.receipt_timeout_s
+        cls.FINALITY_TIMEOUT = ctx.tx.finality_timeout_s
+        cls.DEPLOY_BLOCK = ctx.deploy_block
+        cls.DEPLOYMENT_FILE = ctx.deployment.source if ctx.deployment else ""
+        cls.HUGGINGFACE_TOKEN = s("HUGGINGFACE_TOKEN")
+        cls.OPENAI_API_KEY = s("OPENAI_API_KEY")
+        cls.OPENAI_MODEL = s("OPENAI_MODEL", "gpt-4o-mini")
+        cls.HF_HUB_USER = s("HF_HUB_USER")
+        cls.MODELS_DIR = str(ctx.state.models.primary)
+        cls.MANIFESTS_DIR = str(ctx.state.manifests.primary)
+        cls.BENCHMARK_RESULTS_DIR = str(ctx.state.benchmark_results.primary)
+        cls.TRAINING_PARAMS_DIR = str(ctx.state.training_params.primary)
+        cls.ARTIFACTS_DIR = ctx.artifacts_dir
+        return ctx
 
-        path = cls.PROJECT_ROOT / "deployed_addresses.json"
-        if not path.exists():
-            return
-        with open(path) as f:
-            data = json.load(f)
-        cls.ACCESS_ADDRESS = data.get("AccessRegistry", "") or cls.ACCESS_ADDRESS
-        cls.REGISTRY_ADDRESS = data.get("AIModelRegistry", "") or cls.REGISTRY_ADDRESS
-        cls.AUDIT_ADDRESS = data.get("ModelAudit", "") or cls.AUDIT_ADDRESS
-        cls.INFERENCE_ADDRESS = data.get("InferenceStore", "") or cls.INFERENCE_ADDRESS
+    @classmethod
+    @contextlib.contextmanager
+    def using(cls, ctx: NetworkContext) -> Iterator[NetworkContext]:
+        """Temporarily activate *ctx* (tests)."""
+        previous = cls.CONTEXT
+        cls.activate(ctx)
+        try:
+            yield ctx
+        finally:
+            cls.activate(previous)
+
+    @classmethod
+    def redact(cls, text: object) -> str:
+        """Remove RPC URL keys and other secrets from user-visible text."""
+        return cls.CONTEXT.redact(text)
 
 
-Config.load_deployed_addresses()
+def activate_network(network: Optional[str] = None) -> NetworkContext:
+    """Resolve the context for *network* (flag > env > .env) and activate it."""
+    return Config.activate(resolve_context(network))
+
+
+class RedactingFormatter(logging.Formatter):
+    """Wraps another formatter and redacts secrets from its output."""
+
+    def __init__(self, inner: Optional[logging.Formatter] = None):
+        super().__init__()
+        self.inner = inner or logging.Formatter()
+
+    def format(self, record: logging.LogRecord) -> str:
+        return Config.redact(self.inner.format(record))
+
+
+def install_log_redaction(logger: Optional[logging.Logger] = None) -> None:
+    """Redact secrets from everything the handlers of *logger* (root) emit."""
+    target = logger or logging.getLogger()
+    for handler in target.handlers:
+        if not isinstance(handler.formatter, RedactingFormatter):
+            handler.setFormatter(RedactingFormatter(handler.formatter))
+
+
+
+def _activate_default() -> None:
+    """Best-effort context at import, so library code and tests have one.
+
+    Entry points call :func:`activate_network` themselves, so an unknown
+    network in the shell must not break an explicit ``--network`` flag: it
+    fails there, loudly, when no flag overrides it.
+    """
+    try:
+        Config.activate(resolve_context())
+    except ValueError as exc:
+        logging.getLogger(__name__).debug("default network unusable (%s); using localhost", exc)
+        Config.activate(resolve_context("localhost"))
+
+
+_activate_default()

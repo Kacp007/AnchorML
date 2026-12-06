@@ -73,15 +73,18 @@ class InferenceService:
 
     @staticmethod
     def list_local_models() -> List[str]:
-        models_dir = Path(Config.MODELS_DIR)
-        if not models_dir.exists():
-            return []
-        results = []
-        for p in sorted(models_dir.iterdir()):
-            if p.suffix == ".joblib" and p.is_file():
-                results.append(p.name)
-            elif p.is_dir() and (p / "config.json").exists():
-                results.append(p.name)
+        """Trained models of the active network (namespaced first)."""
+        results: List[str] = []
+        for models_dir in Config.CONTEXT.state.models.read_dirs():
+            if not models_dir.is_dir():
+                continue
+            for p in sorted(models_dir.iterdir()):
+                if p.name in results:
+                    continue
+                if p.suffix == ".joblib" and p.is_file():
+                    results.append(p.name)
+                elif p.is_dir() and (p / "config.json").exists():
+                    results.append(p.name)
         return results
 
     # ------------------------------------------------------------------
@@ -103,7 +106,7 @@ class InferenceService:
     def _infer_local(self, query: str, model_path: str) -> str:
         path = Path(model_path)
         if not path.exists():
-            path = Path(Config.MODELS_DIR) / model_path
+            path = Config.CONTEXT.state.models.resolve(model_path)
         if not path.exists():
             raise FileNotFoundError(f"Local model not found: {model_path}")
 

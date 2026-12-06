@@ -10,6 +10,9 @@
     "compile": "hardhat build",
     "test": "hardhat test",
     "deploy": "hardhat run scripts/deploy.js",
+    "deploy:local": "hardhat run scripts/deploy.js --network localhost",
+    "deploy:sepolia": "hardhat run scripts/deploy.js --network sepolia",
+    "deploy:base-sepolia": "hardhat run scripts/deploy.js --network baseSepolia",
     "debug-env": "node scripts/debug-hardhat-env.js"
   },
   "keywords": [

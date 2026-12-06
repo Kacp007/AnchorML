@@ -3,19 +3,25 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from core.config import Config
+from core.context import resolve_context
 from provenance.manifest import (
     build_model_provenance,
     manifest_matches_hash,
+    manifest_uri,
     provenance_hash,
     read_manifest,
     write_manifest,
 )
 from training.base import TrainingResult
+
+
+def isolated_context(directory, network="localhost"):
+    """A context whose local state lives under *directory* (never the real .env)."""
+    return resolve_context(network, environ={}, root=Path(directory))
 
 
 def _result(artifact_uri: str) -> TrainingResult:
@@ -40,7 +46,7 @@ class ManifestPointerTests(unittest.TestCase):
 
     def test_written_manifest_is_readable_through_its_own_uri(self):
         with tempfile.TemporaryDirectory() as directory:
-            with patch.object(Config, "MANIFESTS_DIR", directory):
+            with Config.using(isolated_context(directory)):
                 prov = build_model_provenance(_result("models/sentiment.joblib"))
                 path = write_manifest(prov, "sentiment_v1.0.0")
 
@@ -67,7 +73,7 @@ class ManifestPointerTests(unittest.TestCase):
 
     def test_edited_manifest_no_longer_matches_the_anchored_hash(self):
         with tempfile.TemporaryDirectory() as directory:
-            with patch.object(Config, "MANIFESTS_DIR", directory):
+            with Config.using(isolated_context(directory)):
                 prov = build_model_provenance(_result("models/sentiment.joblib"))
                 anchored = provenance_hash(prov)
                 path = write_manifest(prov, "sentiment_v1.0.0")
@@ -75,6 +81,44 @@ class ManifestPointerTests(unittest.TestCase):
                 tampered = json.loads(path.read_text(encoding="utf-8"))
                 tampered["metrics"]["accuracy"] = 0.99
                 self.assertFalse(manifest_matches_hash(tampered, anchored))
+
+
+class PerNetworkManifestTests(unittest.TestCase):
+    def test_public_network_uri_carries_no_local_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with Config.using(isolated_context(directory, "sepolia")):
+                prov = build_model_provenance(_result("models/sentiment.joblib"))
+                path = write_manifest(prov, "sentiment_v1.0.0")
+                uri = manifest_uri(path)
+                self.assertEqual(uri, "manifest://sepolia/model_sentiment_v1.0.0.json")
+                self.assertNotIn(directory, uri)
+                manifest = read_manifest(uri)
+                self.assertTrue(manifest_matches_hash(manifest, provenance_hash(prov)))
+
+    def test_local_network_keeps_an_absolute_file_uri(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with Config.using(isolated_context(directory, "localhost")):
+                path = write_manifest(build_model_provenance(_result("m")), "s_v1")
+                self.assertTrue(manifest_uri(path).startswith("file://"))
+                self.assertEqual(path.parent.name, "localhost")
+
+    def test_the_same_model_on_two_networks_keeps_two_manifests(self):
+        with tempfile.TemporaryDirectory() as directory:
+            paths = {}
+            for network, accuracy in (("localhost", 0.8), ("sepolia", 0.9)):
+                with Config.using(isolated_context(directory, network)):
+                    result = _result("m")
+                    result.accuracy, result.metrics = accuracy, {"accuracy": accuracy}
+                    paths[network] = write_manifest(build_model_provenance(result), "s_v1")
+            self.assertNotEqual(paths["localhost"], paths["sepolia"])
+            local = json.loads(paths["localhost"].read_text(encoding="utf-8"))
+            self.assertEqual(local["metrics"]["accuracy"], 0.8)
+
+    def test_pointer_cannot_escape_the_manifest_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with Config.using(isolated_context(directory, "sepolia")):
+                self.assertIsNone(read_manifest("manifest://../secret.json"))
+                self.assertIsNone(read_manifest("manifest://sepolia/../x.json"))
 
 
 if __name__ == "__main__":

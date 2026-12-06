@@ -14,6 +14,7 @@ from typing import Any, Dict, Optional
 
 from core.config import Config
 from provenance import build_model_provenance, provenance_hash, write_manifest
+from provenance.manifest import manifest_uri
 from training.base import TrainingResult
 from training.benchmark import (
     update_registration_telemetry,
@@ -88,7 +89,7 @@ class TrainingService:
         # metadataURI points at the manifest that provenanceHash commits to.
         # Where the artifact itself lives is recorded inside that manifest, so
         # one on-chain pointer reaches both.
-        metadata_uri = manifest_path.as_uri()
+        metadata_uri = manifest_uri(manifest_path)
 
         try:
             attach_registration(

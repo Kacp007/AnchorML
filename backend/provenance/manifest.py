@@ -16,6 +16,7 @@ from urllib.parse import unquote, urlparse
 
 from core.config import Config
 from core.hashing import canonical_json, normalize_hash, sha256_json
+from core.networks import PROFILES
 from provenance.schema import SCHEMA_VERSION, ModelProvenance, capture_environment
 
 if TYPE_CHECKING:  # avoid importing training at module load (keeps layers clean)
@@ -65,22 +66,45 @@ def provenance_hash(prov: ModelProvenance) -> str:
     return sha256_json(prov.to_dict())
 
 
+# Machine-independent manifest pointer: manifest://<network>/<file name>,
+# resolved under that network's manifest directory.
+MANIFEST_SCHEME = "manifest://"
+
+
 def write_manifest(prov: ModelProvenance, model_ref: str) -> Path:
-    """Persist the manifest to ``manifests/model_<ref>.json`` and return path."""
-    manifests_dir = Path(Config.MANIFESTS_DIR)
-    manifests_dir.mkdir(parents=True, exist_ok=True)
+    """Persist the manifest under the active network's manifest directory."""
     safe_ref = str(model_ref).replace("/", "_")
-    path = manifests_dir / f"model_{safe_ref}.json"
+    path = Config.CONTEXT.state.manifests.path(f"model_{safe_ref}.json")
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(canonical_json(prov.to_dict()), encoding="utf-8")
     logger.info("Wrote provenance manifest to %s", path)
     return path
 
 
+def manifest_uri(path: Path) -> str:
+    """The on-chain ``metadataURI`` for a manifest written by :func:`write_manifest`.
+
+    On a public network the URI must not publish the machine's directory
+    layout, so it is a relative ``manifest://<network>/<file>`` pointer. The
+    local network keeps an absolute ``file://`` URI, like records written
+    before this pointer existed.
+    """
+    ctx = Config.CONTEXT
+    if ctx.profile.is_public:
+        return f"{MANIFEST_SCHEME}{ctx.network}/{Path(path).name}"
+    return Path(path).resolve().as_uri()
+
+
 def _uri_to_path(metadata_uri: str) -> Optional[Path]:
-    """Resolve a ``file://`` URI or plain path to a local filesystem Path."""
+    """Resolve a manifest pointer, ``file://`` URI or plain path to a Path."""
     uri = str(metadata_uri)
     if uri.startswith(("http://", "https://")):
         return None  # remote/Hub artifact, not a local manifest file
+    if uri.startswith(MANIFEST_SCHEME):
+        network, _, name = uri[len(MANIFEST_SCHEME):].partition("/")
+        if network not in PROFILES or not name or "/" in name or "\\" in name or name.startswith("."):
+            return None
+        return Config.CONTEXT.state.manifests.base / network / name
     if uri.startswith("file://"):
         p = unquote(urlparse(uri).path)
         # Windows file URIs look like file:///F:/...; strip the leading slash.

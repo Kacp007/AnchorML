@@ -22,7 +22,7 @@ from streamlit_browser_web3 import WalletHandler, wallet_get
 from web3 import Web3
 
 from core.config import Config
-from core.wallet import WalletIdentity
+from core.wallet import WalletIdentity, resolve_wallet_transaction
 
 
 _AUTH_KEY = "wallet_auth"
@@ -125,29 +125,63 @@ def _resolve_role(wallet: WalletIdentity) -> AppRole:
     return AppRole.USER
 
 
+_NETWORK_ADD_KEY = "wallet_network_add"
+
+
+def _add_chain_params() -> list[dict[str, Any]]:
+    profile = Config.PROFILE
+    params: dict[str, Any] = {
+        "chainId": hex(Config.CHAIN_ID),
+        "chainName": profile.display_name,
+        "nativeCurrency": {"name": "Test Ether", "symbol": "ETH", "decimals": 18},
+        # The public RPC from the profile, never Config.RPC_URL: that one may
+        # embed a provider API key and would be stored in the user's wallet.
+        "rpcUrls": [profile.public_rpc_url],
+    }
+    if profile.explorer_url:
+        params["blockExplorerUrls"] = [profile.explorer_url]
+    return [params]
+
+
+def _is_unknown_chain_error(result: Any) -> bool:
+    text = str(result)
+    return "4902" in text or "nrecognized chain" in text or "not been added" in text
+
+
 def _network_request(handler: WalletHandler) -> None:
-    request_key = "wallet-add-anvil"
-    params = [
-        {
-            "chainId": hex(Config.CHAIN_ID),
-            "chainName": "AI Audit Anvil",
-            "nativeCurrency": {"name": "Test Ether", "symbol": "ETH", "decimals": 18},
-            "rpcUrls": [Config.RPC_URL],
-        }
-    ]
-    status, result = handler.request(
-        "wallet_addEthereumChain",
-        params,
-        key=request_key,
-    )
+    """Switch MetaMask to the configured chain, adding it when unknown.
+
+    Public testnets such as Sepolia are built into MetaMask, so a switch is
+    enough. The local Anvil chain (and an L2 the user never added) needs
+    ``wallet_addEthereumChain``, which also switches.
+    """
+    adding = st.session_state.get(_NETWORK_ADD_KEY) or not Config.IS_PUBLIC_NETWORK
+    if adding:
+        request_key = "wallet-add-network"
+        method, params = "wallet_addEthereumChain", _add_chain_params()
+    else:
+        request_key = "wallet-switch-network"
+        method, params = "wallet_switchEthereumChain", [{"chainId": hex(Config.CHAIN_ID)}]
+
+    status, result = handler.request(method, params, key=request_key)
     if status == "pending":
-        st.info("Confirm adding/switching the Anvil network in MetaMask.")
+        st.info(f"Confirm switching to {Config.PROFILE.display_name} in MetaMask.")
     elif status == "error":
         handler.forget(request_key)
-        st.error(f"MetaMask network request failed: {result}")
+        if not adding and _is_unknown_chain_error(result):
+            st.session_state[_NETWORK_ADD_KEY] = True
+            st.rerun()
+        st.session_state.pop(_NETWORK_ADD_KEY, None)
+        st.error(f"MetaMask network request failed: {Config.redact(result)}")
     else:
         handler.forget(request_key)
+        st.session_state.pop(_NETWORK_ADD_KEY, None)
         st.rerun()
+
+
+def network_label() -> str:
+    profile = Config.PROFILE
+    return f"{profile.display_name} · {profile.layer} · chain {Config.CHAIN_ID}"
 
 
 def _render_login(handler: WalletHandler) -> Optional[AuthContext]:
@@ -170,10 +204,10 @@ def _render_login(handler: WalletHandler) -> Optional[AuthContext]:
         _clear_auth()
         st.title("AI Audit")
         st.warning(
-            f"Switch MetaMask to the local AI Audit network (chain ID "
+            f"Switch MetaMask to {Config.PROFILE.display_name} (chain ID "
             f"{Config.CHAIN_ID}). Current chain: {handler.chain_id or 'unknown'}."
         )
-        if st.button("Add / switch to AI Audit Anvil", type="primary"):
+        if st.button(f"Switch to {Config.PROFILE.display_name}", type="primary"):
             st.session_state["wallet_network_pending"] = True
             st.rerun()
         if st.session_state.get("wallet_network_pending"):
@@ -222,7 +256,7 @@ def _render_login(handler: WalletHandler) -> Optional[AuthContext]:
             elif status == "error":
                 handler.forget("siwe-login")
                 _clear_auth()
-                st.error(f"Wallet signature failed: {result}")
+                st.error(f"Wallet signature failed: {Config.redact(result)}")
             else:
                 try:
                     verified = _verify_challenge(challenge, result)
@@ -230,7 +264,9 @@ def _render_login(handler: WalletHandler) -> Optional[AuthContext]:
                 except Exception as exc:
                     handler.forget("siwe-login")
                     _clear_auth()
-                    st.error(f"Sign-in verification failed: {exc}")
+                    from components.ui import friendly_error
+
+                    st.error(f"Sign-in failed: {friendly_error(exc)}")
                     return None
 
                 st.session_state[_AUTH_KEY] = {
@@ -265,7 +301,7 @@ def render_wallet_sidebar(context: AuthContext) -> None:
         st.markdown("### Wallet")
         st.caption(f"`{context.address}`")
         st.success(context.role.value.upper())
-        st.caption(f"Network: AI Audit Anvil ({Config.CHAIN_ID})")
+        st.caption(f"Network: {network_label()}")
         pending = pending_wallet_operation()
         if pending:
             st.warning(f"MetaMask: {pending['label']}")
@@ -313,12 +349,21 @@ def normalize_wallet_transaction(tx: dict[str, Any]) -> dict[str, Any]:
         "from": Web3.to_checksum_address(tx["from"]),
         "to": Web3.to_checksum_address(tx["to"]),
         "data": _to_hex_data(tx.get("data", "0x")),
-        "chainId": hex(int(tx.get("chainId") or Config.CHAIN_ID)),
+        "chainId": hex(Config.CHAIN_ID),
     }
     value = tx.get("value") or 0
     if int(value) != 0:
         normalized["value"] = _hex_quantity(value)
     return normalized
+
+
+def _current_block() -> Optional[int]:
+    from components.ui import get_bc
+
+    try:
+        return int(get_bc().get_latest_block_number())
+    except Exception:
+        return None
 
 
 def begin_wallet_transaction(
@@ -328,6 +373,9 @@ def begin_wallet_transaction(
     st.session_state[_TX_META_PREFIX + key] = {
         "label": label or key.replace("-", " "),
         "prompted_at": time.perf_counter(),
+        # Only a transaction mined at or after this block can be the one the
+        # user is about to sign (see resolve_wallet_transaction).
+        "prompt_block": _current_block(),
     }
     st.session_state[_PENDING_OP_KEY] = {
         "key": key,
@@ -383,15 +431,6 @@ def _clear_wallet_tx(key: str, *, keep_meta: bool = False) -> dict[str, Any]:
     return st.session_state.pop(_TX_META_PREFIX + key, {})
 
 
-def _recover_mined_hash(tx: dict[str, Any]) -> Optional[str]:
-    try:
-        from components.ui import get_bc
-
-        return get_bc().find_sent_transaction(tx)
-    except Exception:
-        return None
-
-
 def _timings_for_receipt(receipt, meta: dict[str, Any], confirmed_at: float) -> dict[str, Any]:
     data = receipt.as_dict()
     prompted_at = meta.get("prompted_at")
@@ -424,25 +463,25 @@ def poll_wallet_transaction(key: str) -> WalletTxResult:
     if not tx:
         return WalletTxResult(status="idle")
 
+    from components.ui import get_bc
+
     status, result = context.handler.request(
         "eth_sendTransaction",
         [tx],
         key=f"tx:{key}",
     )
-    if status == "pending":
-        recovered = _recover_mined_hash(tx)
-        if recovered:
-            _clear_wallet_tx(key, keep_meta=True)
-            return WalletTxResult(status="success", tx_hash=recovered)
+    meta = st.session_state.get(_TX_META_PREFIX + key, {})
+    outcome = resolve_wallet_transaction(
+        status,
+        result,
+        tx,
+        meta.get("prompt_block"),
+        lambda sent, after: get_bc().find_sent_transaction(sent, after_block=after),
+    )
+    if outcome.status == "pending":
         return WalletTxResult(status="pending")
-
-    if status == "error":
-        recovered = _recover_mined_hash(tx)
-        if recovered:
-            _clear_wallet_tx(key, keep_meta=True)
-            return WalletTxResult(status="success", tx_hash=recovered)
+    if outcome.status == "error":
         _clear_wallet_tx(key)
-        return WalletTxResult(status="error", error=str(result))
-
+        return WalletTxResult(status="error", error=Config.redact(outcome.error))
     _clear_wallet_tx(key, keep_meta=True)
-    return WalletTxResult(status="success", tx_hash=str(result))
+    return WalletTxResult(status="success", tx_hash=outcome.tx_hash)

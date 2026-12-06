@@ -9,6 +9,7 @@ from benchmark import (
     capture_hardware,
     write_general_benchmark_results,
 )
+from core.config import Config
 from inference import InferenceService
 from components import charts
 from components.ui import (
@@ -17,6 +18,7 @@ from components.ui import (
     node_status,
     page_header,
     section,
+    server_signing_allowed,
 )
 
 
@@ -146,6 +148,25 @@ with st.expander("Host environment", expanded=False):
     c4.metric("torch", hw.get("torch") or "n/a")
     st.caption(f"{hw.get('cpu', '')} · {hw.get('platform', '')}")
 
+if not server_signing_allowed():
+    st.info(
+        f"**{Config.PROFILE.display_name} is a public network.** The UI "
+        "benchmark would sign every iteration with the server's operator key "
+        "(spending its testnet ETH, with the operator as `msg.sender` rather "
+        "than your wallet), so it is disabled here. Measure this network "
+        "with the transaction matrix from the command line instead:"
+    )
+    st.code(
+        f"python scripts/run_tx_matrix.py --network {Config.NETWORK} --dry-run\n"
+        f"python scripts/run_tx_matrix.py --network {Config.NETWORK}",
+        language="bash",
+    )
+    st.caption(
+        f"Results land in `benchmark-results/{Config.NETWORK}/` as "
+        f"`{Config.NETWORK}_tx_matrix_*.csv`."
+    )
+    st.stop()
+
 col_a, col_b = st.columns([3, 2])
 with col_a:
     iterations = st.slider(
@@ -166,10 +187,11 @@ with col_b:
 
 st.caption(
     "Running benchmarks sends real transactions, writing throwaway "
-    "`benchmark`-type models and inference records to the chain. Repeated "
-    "writes use the local operator account (#0) to avoid a MetaMask popup "
-    "per iteration. Results are saved so Inspect can compare a real "
-    "registration against this baseline."
+    "`benchmark`-type models and inference records to the local chain. To "
+    "avoid a MetaMask popup per iteration they are signed by the server's "
+    "operator account (`PRIVATE_KEY`, Anvil #0 by default), not by your wallet: `msg.sender` on these "
+    "records is the operator. Results are saved for this network so Inspect "
+    "can compare a real registration against this baseline."
 )
 
 if st.button("Run benchmarks", type="primary"):
