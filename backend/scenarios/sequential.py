@@ -22,16 +22,12 @@ import random
 import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from scenarios.chain import PlannedCall, TxProbe, random_hash
+from scenarios.chain import PlannedCall, SetupModel, TxProbe, random_hash
 from scenarios.registry import ScenarioOptions, register
 from scenarios.runner import CELL_COLUMNS, REPETITION, Cell, Metric, RepetitionResult, Scenario
 
 DEFAULT_KS = (1, 10, 100, 1000)
 PARAM = "storeRecord"
-
-# Fixed-width payload pieces keep the setup registration's calldata constant.
-_PARAMS_JSON = '{"benchmark":"sequential","framework":"none","task":"anchoring"}'
-_DESCRIPTION = "Sequential anchoring scenario model (synthetic, fixed size)."
 
 UNIT_COLUMNS = ["index", "tx_hash", "block_number", "gas_used",
                 "total_ms", "sign_ms", "submit_ms", "mined_ms"]
@@ -58,7 +54,11 @@ class SequentialScenario(Scenario):
         self.ks = sorted({int(k) for k in (ks or DEFAULT_KS)})
         if not self.ks or self.ks[0] < 1:
             raise ValueError("Series sizes must be positive integers")
-        self.model_id = model_id
+        self.model = SetupModel(bc, self.key, self.run_id, model_id)
+
+    @property
+    def model_id(self) -> Optional[int]:
+        return self.model.model_id
 
     def cells(self) -> List[Cell]:
         return [Cell(PARAM, k) for k in self.ks]
@@ -66,31 +66,10 @@ class SequentialScenario(Scenario):
     def planned_calls(self, repetitions: int) -> List[PlannedCall]:
         store = self.bc.store_inference_call(self.model_id or 1, random_hash(), random_hash())
         planned = [PlannedCall(PARAM, store, sum(self.ks) * repetitions + self.warmup_runs)]
-        if self.model_id is None:
-            planned.append(PlannedCall("registerModel", self._register_call(), 1))
-        return planned
-
-    def _register_fields(self) -> Dict[str, Any]:
-        return dict(
-            model_name=f"sequential-{self.run_id}",
-            model_version="setup",
-            model_hash=random_hash(),
-            training_params=_PARAMS_JSON,
-            accuracy=9000,
-            model_type="benchmark",
-            description=_DESCRIPTION,
-        )
-
-    def _register_call(self):
-        return self.bc.register_model_call(**self._register_fields())
+        return planned + self.model.planned_calls()
 
     def setup(self, probe: TxProbe, log: Callable[[str], None]) -> None:
-        if self.model_id is not None:
-            return
-        log("Registering the model the records will reference...")
-        result = self.bc.register_model(**self._register_fields())
-        self.model_id = int(result["model_id"])
-        log(f"  model id {self.model_id} (tx {result['tx_hash']})")
+        self.model.register(log)
 
     def _store(self) -> Dict[str, Any]:
         return self.bc.store_inference(self.model_id, random_hash(), random_hash())

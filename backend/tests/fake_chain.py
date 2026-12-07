@@ -242,12 +242,17 @@ class FakeBatchStore:
     carries the event). ``getBatch``, ``batchCount`` and ``verifyBatchRecord``
     answer from what was anchored; the proof check uses ``merkle.py`` in place
     of OpenZeppelin's ``MerkleProof`` (the contract itself is tested in Hardhat).
+    Any other transaction (e.g. a setup ``registerModel``) is mined without
+    logs, and ``modelCount()`` answers :attr:`model_count`.
     """
 
     STORE = selector("storeBatchRoot(bytes32,uint256,uint256)")
     GET = selector("getBatch(uint256)")
     COUNT = selector("batchCount()")
     VERIFY = selector("verifyBatchRecord(uint256,uint256,bytes32,bytes32,bytes32[])")
+    MODEL_COUNT = selector("modelCount()")
+    ROOT_GAS = 151_879
+    VERIFY_GAS = 31_234
 
     def __init__(self, provider: FakeProvider, *, submitter: str = "0x" + "ab" * 20):
         self.provider = provider
@@ -258,6 +263,9 @@ class FakeBatchStore:
         self.send_error: Optional[Dict[str, Any]] = None
         # Mine the next roots with status 0.
         self.revert = False
+        # Force verifyBatchRecord's answer (None: check the proof).
+        self.verdict: Optional[bool] = None
+        self.model_count = 3
         self._estimated: Optional[tuple] = None
         provider.handlers.update({
             "eth_estimateGas": self._estimate,
@@ -271,8 +279,11 @@ class FakeBatchStore:
 
     def _estimate(self, params: list) -> Any:
         data = self._data(params)
+        self._estimated = None
         if data.startswith(self.STORE):
             self._estimated = abi_decode(["bytes32", "uint256", "uint256"], bytes.fromhex(data[10:]))
+        if data.startswith(self.VERIFY):
+            return hex(self.VERIFY_GAS)
         return hex(150_000)
 
     def _send(self, params: list) -> Any:
@@ -280,15 +291,18 @@ class FakeBatchStore:
             return self.send_error
         tx_hash = "0x" + f"{len(self.provider.sent) + 1:064x}"
         self.provider.sent.append(tx_hash)
-        root, count, model_id = self._estimated
         block = self.provider.block_number + 1
+        if self._estimated is None:  # not a storeBatchRoot
+            self.provider.receipts[tx_hash] = receipt(tx_hash, block=block)
+            return tx_hash
+        root, count, model_id = self._estimated
         if self.revert:
             self.provider.receipts[tx_hash] = receipt(tx_hash, block=block, status=0)
             return tx_hash
         batch_id = len(self.batches) + 1
         self.batches[batch_id] = (model_id, root, count)
         self.provider.receipts[tx_hash] = receipt(
-            tx_hash, block=block, gas_used=151_879,
+            tx_hash, block=block, gas_used=self.ROOT_GAS,
             logs=[batch_root_log(tx_hash, batch_id=batch_id, model_id=model_id,
                                  root="0x" + root.hex(), count=count, block=block,
                                  submitter=self.submitter)])
@@ -302,6 +316,8 @@ class FakeBatchStore:
         args = bytes.fromhex(data[10:])
         if data.startswith(self.COUNT):
             return "0x" + abi_encode(["uint256"], [len(self.batches)]).hex()
+        if data.startswith(self.MODEL_COUNT):
+            return "0x" + abi_encode(["uint256"], [self.model_count]).hex()
         if data.startswith(self.GET):
             (batch_id,) = abi_decode(["uint256"], args)
             if batch_id not in self.batches:
@@ -318,5 +334,7 @@ class FakeBatchStore:
             model_id, root, count = self.batches[batch_id]
             ok = index < count and merkle.verify(
                 root, merkle.leaf_hash(model_id, index, input_hash, output_hash), proof)
+            if self.verdict is not None:
+                ok = self.verdict
             return "0x" + abi_encode(["bool"], [ok]).hex()
         raise NotImplementedError(f"eth_call {data[:10]}")

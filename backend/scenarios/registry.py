@@ -12,8 +12,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
-# Scenario modules, imported by load(). Issues 05-07 add theirs.
-_MODULES = ("scenarios.tx_matrix", "scenarios.sequential")
+# Scenario modules, imported by load(). Issue 07 adds its own.
+_MODULES = ("scenarios.tx_matrix", "scenarios.sequential", "scenarios.batched")
 
 
 @dataclass

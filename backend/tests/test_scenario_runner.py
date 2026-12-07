@@ -166,5 +166,41 @@ class AbortTests(RunnerTestCase):
         self.assertEqual(sent[0].repetition, 0)
 
 
+class LateValuesScenario(ScriptedScenario):
+    """Repetition metrics known only at the end of the run, plus info columns."""
+
+    repetition_columns = ("tag",)
+
+    def __init__(self, visits):
+        super().__init__()
+        self.visits_left = visits
+        self.final = {}
+        self.pending = []
+
+    def run_repetition(self, probe, cell, repetition, rng):
+        key = (repetition, cell)
+        self.pending.append(key)
+        self.visits_left -= 1
+        if not self.visits_left:
+            # Known only once every visit is over (as finality is).
+            self.final = {(r, c): float(c.k * 10) for r, c in self.pending}
+        return RepetitionResult(metrics={"series_ms": lambda: self.final.get(key)},
+                                info={"tag": f"{cell.param}-{repetition}"})
+
+
+class LateValueTests(RunnerTestCase):
+    def test_callable_metrics_are_read_when_the_run_ends(self):
+        _, result = self.run_scenario(LateValuesScenario(2 * len(CELLS)), repetitions=2)
+        reps = read_csv(result.repetitions_path)
+        self.assertEqual(list(reps[0])[:8], ["run_id", "scenario", "subject", "param", "k",
+                                             "repetition", "position", "tag"])
+        for row in reps:
+            self.assertEqual(float(row["series_ms"]), int(row["k"]) * 10)
+            self.assertEqual(row["tag"], f"{row['param']}-{row['repetition']}")
+        series = {(r["param"], r["k"]): r for r in read_csv(result.summary_path)
+                  if r["metric"] == "series_ms"}
+        self.assertEqual(series[("op", "100")]["mean"], "1000.0")
+
+
 if __name__ == "__main__":
     unittest.main()

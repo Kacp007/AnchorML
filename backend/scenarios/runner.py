@@ -17,7 +17,8 @@ metrics and how to run one **repetition** of a cell. The runner does the rest:
 Metrics are **repetition-level** (one value per repetition, e.g. time per
 record of a whole series) or **unit-level** (one value per unit inside a
 repetition, e.g. per transaction). Unit-level values are read when the run
-ends, after the finality wait, so a transaction's finality time is included.
+ends, after the finality wait, so a transaction's finality time is included;
+a repetition-level value given as a callable is read then too.
 
 Any exception aborts the run: partial raw, repetition and summary files are
 written, the reason (redacted) goes into ``incomplete``, and the cumulative
@@ -115,13 +116,22 @@ class Metric:
 
 @dataclass
 class RepetitionResult:
-    # Repetition-level metric values.
+    # Repetition-level metric values. A value may be a zero-argument callable:
+    # it is read when the run ends, after the finality wait (e.g. the
+    # finality time of the repetition's transaction).
     metrics: Dict[str, Any] = field(default_factory=dict)
     # Units: TxMeasurement objects (their finality is read at the end) or
     # plain dict rows.
     units: List[Any] = field(default_factory=list)
+    # Values of the scenario's repetition_columns (facts, not summarised).
+    info: Dict[str, Any] = field(default_factory=dict)
     # One progress line for the console.
     log: str = ""
+
+    def resolve(self) -> None:
+        """Replace callable metric values with what they return now."""
+        self.metrics = {name: (value() if callable(value) else value)
+                        for name, value in self.metrics.items()}
 
 
 class Scenario:
@@ -137,6 +147,8 @@ class Scenario:
     metrics: Sequence[Metric] = ()
     # Columns of the raw CSV (unit rows); CELL_COLUMNS when empty.
     raw_columns: Sequence[str] = ()
+    # Extra columns of the repetitions CSV, from RepetitionResult.info.
+    repetition_columns: Sequence[str] = ()
 
     def __init__(self, run_id: Optional[str] = None):
         self.run_id = run_id or new_run_id()
@@ -346,6 +358,8 @@ class Runner:
         finally:
             if self.use_tracker:
                 self.tracker.stop()
+            for record in result.records:
+                record.result.resolve()
             if result.aborted:
                 self.log(f"Aborting: {result.aborted} - writing partial results.")
             result.finished_at = utc_iso()
@@ -457,6 +471,9 @@ def repetition_rows(scenario: Scenario, result: RunResult) -> List[Dict[str, Any
     for record in result.records:
         row = {**_cell_fields(scenario, result.run_id, record.cell, record.repetition),
                "position": record.position}
+        for column in scenario.repetition_columns:
+            value = record.result.info.get(column)
+            row[column] = "" if value is None else value
         for metric in repetition_metrics(scenario):
             value = record.result.metrics.get(metric.name)
             row[metric.name] = "" if value is None else value
@@ -474,7 +491,8 @@ def write_results(scenario: Scenario, result: RunResult, results: ResultsNaming)
     if per_rep:
         result.repetitions_path = write_csv(
             results.scenario_repetitions(key, result.run_id),
-            CELL_COLUMNS + ["position"] + [m.name for m in per_rep],
+            CELL_COLUMNS + ["position"] + list(scenario.repetition_columns)
+            + [m.name for m in per_rep],
             repetition_rows(scenario, result))
     result.summary_path = write_csv(results.scenario_summary(key, result.run_id),
                                     SUMMARY_COLUMNS, result.summary)
