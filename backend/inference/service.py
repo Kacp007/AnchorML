@@ -29,6 +29,22 @@ class InferenceService:
         self._blockchain = blockchain_service
         self._backend_cache: dict = {}
 
+    def infer(
+        self,
+        query: str,
+        *,
+        backend: str = "huggingface",
+        hf_model_id: str = "google/flan-t5-small",
+        local_model_path: str = "",
+        openai_model: Optional[str] = None,
+    ) -> str:
+        """The model's answer to *query*: no hashing, nothing stored.
+
+        ``backend="local"`` runs the model at *local_model_path* with the
+        backend its format and training metadata call for.
+        """
+        return self._dispatch(query, backend, hf_model_id, local_model_path, openai_model)
+
     def run(
         self,
         query: str,
@@ -39,8 +55,13 @@ class InferenceService:
         local_model_path: str = "",
         openai_model: Optional[str] = None,
     ) -> InferenceResult:
-        answer = self._dispatch(
-            query, backend, hf_model_id, local_model_path, openai_model
+        """Answer *query*, hash both texts and, if asked, anchor the record."""
+        answer = self.infer(
+            query,
+            backend=backend,
+            hf_model_id=hf_model_id,
+            local_model_path=local_model_path,
+            openai_model=openai_model,
         )
 
         input_hash = sha256_text(query)

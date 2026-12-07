@@ -62,6 +62,7 @@ ABIS = {
         _ROLE_ERROR,
     ],
     "ModelAudit": [
+        _fn("recordAudit", [_U256, _STR, _STR, _U256, _B32, {"type": "bool"}], [_U256]),
         _fn("auditCount", [], [_U256], "view"),
         _event("AuditRecorded", [("auditId", _U256, True), ("auditType", _STR, False)]),
     ],

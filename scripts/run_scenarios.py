@@ -70,7 +70,8 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--k", type=_int_list, default=None,
                    help="comma list of sizes, e.g. 1,10,100,1000 (default: the scenario's)")
     p.add_argument("--artifact", type=Path, action="append", default=[],
-                   help="model artifact path (repeatable; scenarios that load models)")
+                   help="model artifact path, relative to the repo root (repeatable; "
+                        "overhead runs once per artifact)")
     p.add_argument("--model-id", type=int, default=None,
                    help="existing model id to refer to (default: register one)")
     add_run_arguments(p)
@@ -115,12 +116,20 @@ def main(argv=None) -> int:
 
     options = ScenarioOptions(ks=args.k, artifacts=list(args.artifact), model_id=args.model_id)
     try:
-        scenario = SCENARIOS[args.scenario].build(bc, options)
+        built = SCENARIOS[args.scenario].build(bc, options)
     except (ValueError, OSError) as exc:
         print(f"Cannot set up {args.scenario}: {ctx.redact(exc)}")
         return 2
-    runner = Runner(bc, scenario, repetitions=args.reps, **runner_options(args, ctx))
-    return execute(runner, dry_run=args.dry_run, assume_yes=args.yes)
+    # Some scenarios run once per artifact: one run (and file set) each.
+    scenarios = built if isinstance(built, list) else [built]
+    code = 0
+    for i, scenario in enumerate(scenarios):
+        if len(scenarios) > 1:
+            print()
+            print(f"=== Run {i + 1}/{len(scenarios)}: {scenario.subject} ===")
+        runner = Runner(bc, scenario, repetitions=args.reps, **runner_options(args, ctx))
+        code = execute(runner, dry_run=args.dry_run, assume_yes=args.yes) or code
+    return code
 
 
 if __name__ == "__main__":

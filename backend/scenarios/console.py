@@ -73,7 +73,8 @@ def execute(
     except Exception as exc:
         out(f"Preflight failed: {ctx.redact(exc)}")
         return 1
-    out(f"Scenario: {runner.scenario.key}  run {runner.run_id}  "
+    subject = f" [{runner.scenario.subject}]" if runner.scenario.subject else ""
+    out(f"Scenario: {runner.scenario.key}{subject}  run {runner.run_id}  "
         f"{runner.repetitions} repetitions  seed {runner.seed}")
     out(f"Account: {pre['account']}  balance {pre['balance_eth']:.6f} ETH")
     out(f"Gas estimate per tx: {pre['gas_estimate']}")

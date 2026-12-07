@@ -12,8 +12,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
-# Scenario modules, imported by load(). Issue 07 adds its own.
-_MODULES = ("scenarios.tx_matrix", "scenarios.sequential", "scenarios.batched")
+# Scenario modules, imported by load().
+_MODULES = ("scenarios.tx_matrix", "scenarios.sequential", "scenarios.batched",
+            "scenarios.overhead")
 
 
 @dataclass
@@ -40,7 +41,11 @@ SCENARIOS: Dict[str, ScenarioEntry] = {}
 
 
 def register(key: str, description: str):
-    """Decorator for ``build(bc, options) -> Scenario``."""
+    """Decorator for ``build(bc, options) -> Scenario``.
+
+    A builder may return a list of scenarios instead (e.g. one per
+    artifact); each is run separately, with its own run id and files.
+    """
 
     def decorate(build):
         SCENARIOS[key] = ScenarioEntry(key, description, build)
