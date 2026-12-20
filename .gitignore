@@ -1,6 +1,8 @@
-# Secrets and per-machine settings
+# Secrets and per-machine settings (any .env copy or variant)
 .env
 *.env
+.env.*
+!.env.example
 .streamlit/secrets.toml
 
 # Python
@@ -49,6 +51,7 @@ state.json
 /wandb/
 events.out.tfevents.*
 *.prof
+*.tmp
 *.pstats
 *.log
 
