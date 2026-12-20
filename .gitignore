@@ -36,7 +36,6 @@ ignition/deployments/chain-31337/
 anvil-state.json
 state.json
 /deployments/
-deployed_addresses.json
 
 # Local application state (per network): models, manifests, params
 # snapshots, Merkle batch files, results

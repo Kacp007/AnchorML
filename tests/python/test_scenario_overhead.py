@@ -165,8 +165,19 @@ class OverheadRegistryTests(OverheadTestCase):
                 model_id=4, artifacts=[Path("models/demo_v1.0.0.joblib")] * 2))
 
     def test_the_defaults_must_exist(self):
-        with self.assertRaises(FileNotFoundError):
+        with self.assertRaises(FileNotFoundError) as caught:
             load()["overhead"].build(self.bc, ScenarioOptions())
+        self.assertIn("--network bench training-matrix --only S2,H1", str(caught.exception))
+
+    def test_the_defaults_come_from_the_network_models_folder(self):
+        models = self.ctx.state.models.primary
+        (models / "matrix_distilbert_s400_v1.0.0").mkdir(parents=True)
+        (models / "matrix_distilbert_s400_v1.0.0" / "config.json").write_text("{}", encoding="utf-8")
+        (models / "matrix_logreg_s2000_v1.0.0.joblib").write_bytes(b"x")
+        built = load()["overhead"].build(self.bc, ScenarioOptions(run_id="r"))
+        self.assertEqual([s.artifact.parent for s in built], [models, models])
+        self.assertEqual([s.subject for s in built],
+                         ["matrix_logreg_s2000_v1.0.0.joblib", "matrix_distilbert_s400_v1.0.0"])
 
 
 if __name__ == "__main__":

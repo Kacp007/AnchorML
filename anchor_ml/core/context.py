@@ -36,10 +36,10 @@ _LOCAL_OPERATOR_KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7
 _SECRET_SETTINGS = ("TESTNET_PRIVATE_KEY", "OPENAI_API_KEY", "HUGGINGFACE_TOKEN")
 
 _ADDRESS_KEYS = (
-    ("access", "AccessRegistry", "ACCESS_ADDRESS"),
-    ("registry", "AIModelRegistry", "REGISTRY_ADDRESS"),
-    ("audit", "ModelAudit", "AUDIT_ADDRESS"),
-    ("inference", "InferenceStore", "INFERENCE_ADDRESS"),
+    ("access", "AccessRegistry"),
+    ("registry", "AIModelRegistry"),
+    ("audit", "ModelAudit"),
+    ("inference", "InferenceStore"),
 )
 
 
@@ -127,7 +127,7 @@ class Deployment:
 
 def _deployment_from_file(path: Path, profile: NetworkProfile) -> Deployment:
     data = json.loads(path.read_text(encoding="utf-8"))
-    missing = [name for _, name, _ in _ADDRESS_KEYS if not data.get(name)]
+    missing = [name for _, name in _ADDRESS_KEYS if not data.get(name)]
     if missing:
         raise MissingDeploymentError(
             f"{path.name} has no address for {', '.join(missing)}. Redeploy with "
@@ -143,7 +143,7 @@ def _deployment_from_file(path: Path, profile: NetworkProfile) -> Deployment:
             f"redeploy with `{profile.deploy_command}`."
         )
     return Deployment(
-        **{attr: data[name] for attr, name, _ in _ADDRESS_KEYS},
+        **{attr: data[name] for attr, name in _ADDRESS_KEYS},
         chain_id=chain_id,
         deploy_block=int(data.get("deployBlock") or 0),
         deployer=str(data.get("deployer") or ""),
@@ -151,26 +151,11 @@ def _deployment_from_file(path: Path, profile: NetworkProfile) -> Deployment:
     )
 
 
-def load_deployment(
-    profile: NetworkProfile, root: Path, settings: Mapping[str, str]
-) -> Deployment:
-    """Find the deployment for *profile*.
-
-    ``deployments/<network>.json`` always comes first. The persistent local
-    node (``localhost``) also accepts the legacy ``deployed_addresses.json``
-    and the ``*_ADDRESS`` settings; every other network ignores them, because
-    they hold that node's deployment.
-    """
-    candidates = [root / "deployments" / f"{profile.key}.json"]
-    if profile.has_legacy_state:
-        candidates.append(root / "deployed_addresses.json")
-    for path in candidates:
-        if path.exists():
-            return _deployment_from_file(path, profile)
-    if profile.has_legacy_state:
-        values = {attr: settings.get(env, "") for attr, _, env in _ADDRESS_KEYS}
-        if all(values.values()):
-            return Deployment(**values, chain_id=profile.chain_id, source="environment")
+def load_deployment(profile: NetworkProfile, root: Path) -> Deployment:
+    """The deployment for *profile*, from ``deployments/<network>.json``."""
+    path = root / "deployments" / f"{profile.key}.json"
+    if path.exists():
+        return _deployment_from_file(path, profile)
     raise MissingDeploymentError(
         f"No deployment for {profile.key}: deploy with `{profile.deploy_command}` "
         f"(writes deployments/{profile.key}.json)."
@@ -183,34 +168,25 @@ def load_deployment(
 
 @dataclass(frozen=True)
 class StateDir:
-    """One kind of local state (models, manifests, ...) for one network.
-
-    Writes always go to ``<base>/<network>``. Reads on ``localhost`` also
-    look in the flat ``<base>`` that held everything before state was
-    namespaced; records already on-chain point at files there.
-    """
+    """One kind of local state (models, manifests, ...) for one network:
+    everything lives in ``<base>/<network>``."""
 
     base: Path
     network: str
-    legacy_fallback: bool = False
 
     @property
     def primary(self) -> Path:
         return self.base / self.network
 
-    @property
-    def legacy(self) -> Optional[Path]:
-        return self.base if self.legacy_fallback else None
-
     def read_dirs(self) -> List[Path]:
-        return [self.primary] + ([self.base] if self.legacy_fallback else [])
+        return [self.primary]
 
     def path(self, name: str) -> Path:
         """Where to write *name*."""
         return self.primary / name
 
     def find(self, name: str) -> Optional[Path]:
-        """Where *name* can be read from, namespaced first."""
+        """Where *name* can be read from, if it exists."""
         for directory in self.read_dirs():
             candidate = directory / name
             if candidate.exists():
@@ -222,7 +198,7 @@ class StateDir:
         return self.find(name) or self.path(name)
 
     def glob(self, pattern: str) -> List[Path]:
-        """Files matching *pattern*, namespaced first; a name appears once."""
+        """Files matching *pattern*, sorted."""
         seen = set()
         out: List[Path] = []
         for directory in self.read_dirs():
@@ -241,8 +217,7 @@ class StatePaths:
     manifests: StateDir
     training_params: StateDir
     benchmark_results: StateDir
-    # Batch files (leaves of anchored Merkle batches); newer than per-network
-    # state, so there is never a legacy flat folder to read.
+    # Batch files (leaves of anchored Merkle batches).
     batches: StateDir
 
 
@@ -252,7 +227,6 @@ class ResultsNaming:
 
     network: str
     directory: Path
-    legacy_directory: Optional[Path] = None
 
     def in_dir(self, directory: Path) -> "ResultsNaming":
         return ResultsNaming(self.network, Path(directory))
@@ -292,12 +266,6 @@ class ResultsNaming:
     def training_matrix_progress(self) -> Path:
         return self._file("training_matrix_progress.json")
 
-    def legacy(self, name: str) -> Optional[Path]:
-        """A pre-namespacing results file (local network only)."""
-        if self.legacy_directory is None:
-            return None
-        path = self.legacy_directory / name
-        return path if path.exists() else None
 
 
 # ----------------------------------------------------------------------
@@ -432,29 +400,23 @@ def resolve_context(
     deployment: Optional[Deployment] = None
     deployment_error: Optional[DeploymentError] = None
     try:
-        deployment = load_deployment(profile, root, settings)
+        deployment = load_deployment(profile, root)
     except DeploymentError as exc:
         deployment_error = exc
     except (OSError, ValueError) as exc:
         deployment_error = DeploymentError(f"Cannot read the {profile.key} deployment: {exc}")
 
-    legacy = profile.has_legacy_state
-
-    def state(setting: str, default: str, legacy_fallback: bool = legacy) -> StateDir:
-        return StateDir(_base_dir(root, settings, setting, default), profile.key, legacy_fallback)
+    def state(setting: str, default: str) -> StateDir:
+        return StateDir(_base_dir(root, settings, setting, default), profile.key)
 
     state_paths = StatePaths(
         models=state("MODELS_DIR", "models"),
         manifests=state("MANIFESTS_DIR", "manifests"),
         training_params=state("TRAINING_PARAMS_DIR", "training-params"),
         benchmark_results=state("BENCHMARK_RESULTS_DIR", "benchmark-results"),
-        batches=state("BATCHES_DIR", "batches", legacy_fallback=False),
+        batches=state("BATCHES_DIR", "batches"),
     )
-    results = ResultsNaming(
-        profile.key,
-        state_paths.benchmark_results.primary,
-        state_paths.benchmark_results.legacy,
-    )
+    results = ResultsNaming(profile.key, state_paths.benchmark_results.primary)
     tx = TxSettings(
         receipt_timeout_s=float(settings.get(
             "TX_RECEIPT_TIMEOUT", "300" if profile.is_public else "120")),

@@ -137,26 +137,7 @@ if (-not $SkipDeploy) {
     $ErrorActionPreference = $prevEAP
     if ($deployExit -ne 0) { Write-Fail "Deployment failed (exit $deployExit)" }
 
-    # The backend reads deployments/<network>.json directly; .env only mirrors
-    # the persistent local node's deployment for older tooling.
-    $addrFile = Join-Path $Root "deployments\localhost.json"
-    if (-not (Test-Path $addrFile)) { $addrFile = Join-Path $Root "deployed_addresses.json" }
-    if ($Network -eq "localhost" -and (Test-Path $addrFile)) {
-        $addrs = Get-Content $addrFile | ConvertFrom-Json
-        $envFile = Join-Path $Root ".env"
-        $envContent = Get-Content $envFile -Raw
-
-        if ($envContent -match "(?m)^ACCESS_ADDRESS=.*$") {
-            $envContent = $envContent -replace "(?m)^ACCESS_ADDRESS=.*$", "ACCESS_ADDRESS=$($addrs.AccessRegistry)"
-        } else {
-            $envContent = $envContent.TrimEnd() + "`nACCESS_ADDRESS=$($addrs.AccessRegistry)`n"
-        }
-        $envContent = $envContent -replace "(?m)^REGISTRY_ADDRESS=.*$",  "REGISTRY_ADDRESS=$($addrs.AIModelRegistry)"
-        $envContent = $envContent -replace "(?m)^AUDIT_ADDRESS=.*$",      "AUDIT_ADDRESS=$($addrs.ModelAudit)"
-        $envContent = $envContent -replace "(?m)^INFERENCE_ADDRESS=.*$",  "INFERENCE_ADDRESS=$($addrs.InferenceStore)"
-        Set-Content $envFile $envContent -NoNewline
-        Write-OK "Contract addresses written to .env"
-    }
+    # The backend reads deployments/<network>.json, written by the deploy script.
     Write-OK "Contracts deployed"
 } else {
     Write-Host "    [SKIP] Deployment skipped (-SkipDeploy)" -ForegroundColor Yellow

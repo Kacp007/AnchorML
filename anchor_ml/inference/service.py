@@ -94,7 +94,7 @@ class InferenceService:
 
     @staticmethod
     def list_local_models() -> List[str]:
-        """Trained models of the active network (namespaced first)."""
+        """Trained models of the active network."""
         results: List[str] = []
         for models_dir in Config.CONTEXT.state.models.read_dirs():
             if not models_dir.is_dir():

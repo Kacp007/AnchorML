@@ -43,7 +43,7 @@ class _Root:
                    "deployBlock": 42, "deployer": "0x" + "d0" * 20, **extra}
         (directory / f"{network}.json").write_text(json.dumps(payload), encoding="utf-8")
 
-    def legacy_deployment(self, **extra):
+    def old_address_file(self, **extra):
         payload = {**ADDR, **extra}
         (self.path / "deployed_addresses.json").write_text(json.dumps(payload), encoding="utf-8")
 
@@ -141,36 +141,15 @@ class DeploymentTests(ContextTestCase):
         self.assertIn("baseSepolia", message)
         self.assertIn("scripts/deploy.js --network baseSepolia", message)
 
-    def test_public_network_ignores_local_address_keys_and_legacy_file(self):
-        self.root.legacy_deployment(chainId=84532)
+    def test_no_network_reads_address_settings_or_the_old_address_file(self):
+        self.root.old_address_file(chainId=1337)
         env = {k: ADDR[v] for k, v in (("ACCESS_ADDRESS", "AccessRegistry"),
                                          ("REGISTRY_ADDRESS", "AIModelRegistry"),
                                          ("AUDIT_ADDRESS", "ModelAudit"),
                                          ("INFERENCE_ADDRESS", "InferenceStore"))}
-        with self.assertRaises(MissingDeploymentError):
-            self.ctx("baseSepolia", environ=env).require_deployment()
-
-    def test_localhost_falls_back_to_the_legacy_file(self):
-        self.root.legacy_deployment()  # older files carry no chainId
-        dep = self.ctx("localhost").require_deployment()
-        self.assertEqual(dep.access, ADDR["AccessRegistry"])
-        self.assertEqual(dep.chain_id, 1337)
-        self.assertTrue(dep.source.endswith("deployed_addresses.json"))
-
-    def test_localhost_falls_back_to_env_keys(self):
-        env = {"ACCESS_ADDRESS": ADDR["AccessRegistry"],
-               "REGISTRY_ADDRESS": ADDR["AIModelRegistry"],
-               "AUDIT_ADDRESS": ADDR["ModelAudit"],
-               "INFERENCE_ADDRESS": ADDR["InferenceStore"]}
-        dep = self.ctx("localhost", environ=env).require_deployment()
-        self.assertEqual(dep.inference, ADDR["InferenceStore"])
-        self.assertEqual(dep.source, "environment")
-
-    def test_network_file_wins_over_legacy(self):
-        self.root.legacy_deployment(AccessRegistry="0x" + "ee" * 20)
-        self.root.deployment("localhost", 1337)
-        dep = self.ctx("localhost").require_deployment()
-        self.assertEqual(dep.access, ADDR["AccessRegistry"])
+        for network in ("localhost", "bench", "baseSepolia"):
+            with self.assertRaises(MissingDeploymentError):
+                self.ctx(network, environ=env).require_deployment()
 
     def test_resolving_never_raises_for_a_bad_deployment(self):
         self.root.deployment("baseSepolia", 1)
@@ -192,29 +171,16 @@ class StatePathTests(ContextTestCase):
         ctx = self.ctx("baseSepolia", environ={"MODELS_DIR": "./my-models"})
         self.assertEqual(ctx.state.models.primary, self.root.path / "my-models" / "baseSepolia")
 
-    def test_localhost_reads_fall_back_to_legacy_flat_state(self):
-        state = self.ctx("localhost").state.manifests
-        state.base.mkdir(parents=True)
-        (state.base / "model_old_v1.json").write_text("{}", encoding="utf-8")
-        self.assertEqual(state.find("model_old_v1.json"), state.base / "model_old_v1.json")
-        # New writes still go to the namespaced directory.
-        self.assertEqual(state.path("model_new_v1.json").parent, state.primary)
+    def test_no_network_reads_files_left_in_the_flat_base_folder(self):
+        for network in ("localhost", "bench", "baseSepolia"):
+            state = self.ctx(network).state.manifests
+            state.base.mkdir(parents=True, exist_ok=True)
+            (state.base / "model_old_v1.json").write_text("{}", encoding="utf-8")
+            self.assertIsNone(state.find("model_old_v1.json"), network)
+            self.assertEqual(state.glob("model_*.json"), [], network)
+            self.assertEqual(state.path("model_new_v1.json").parent, state.primary)
 
-    def test_namespaced_file_wins_over_legacy(self):
-        state = self.ctx("localhost").state.training_params
-        state.primary.mkdir(parents=True)
-        (state.base / "p.json").write_text("old", encoding="utf-8")
-        (state.primary / "p.json").write_text("new", encoding="utf-8")
-        self.assertEqual(state.find("p.json").read_text(encoding="utf-8"), "new")
-
-    def test_public_networks_never_read_legacy_state(self):
-        state = self.ctx("baseSepolia").state.manifests
-        state.base.mkdir(parents=True)
-        (state.base / "model_old_v1.json").write_text("{}", encoding="utf-8")
-        self.assertIsNone(state.find("model_old_v1.json"))
-        self.assertEqual(state.glob("model_*.json"), [])
-
-    def test_batch_files_have_no_legacy_folder_even_on_localhost(self):
+    def test_batch_files_live_in_their_own_folder(self):
         ctx = self.ctx("localhost", environ={"BATCHES_DIR": "./my-batches"})
         state = ctx.state.batches
         self.assertEqual(state.primary, self.root.path / "my-batches" / "localhost")
@@ -222,24 +188,8 @@ class StatePathTests(ContextTestCase):
         (state.base / "batch_1.json").write_text("{}", encoding="utf-8")
         self.assertIsNone(state.find("batch_1.json"))
 
-    def test_glob_lists_namespaced_then_legacy_without_duplicates(self):
-        state = self.ctx("localhost").state.training_params
-        state.primary.mkdir(parents=True)
-        for directory, name in ((state.primary, "params_a.json"), (state.base, "params_a.json"),
-                                (state.base, "params_b.json")):
-            (directory / name).write_text("{}", encoding="utf-8")
-        found = state.glob("params_*.json")
-        self.assertEqual([p.name for p in found], ["params_a.json", "params_b.json"])
-        self.assertEqual(found[0].parent, state.primary)
-
-
 class BenchNetworkTests(ContextTestCase):
-    """The measurement node: local, but never sees localhost's legacy state."""
-
-    LOCAL_ENV = {"ACCESS_ADDRESS": ADDR["AccessRegistry"],
-                 "REGISTRY_ADDRESS": ADDR["AIModelRegistry"],
-                 "AUDIT_ADDRESS": ADDR["ModelAudit"],
-                 "INFERENCE_ADDRESS": ADDR["InferenceStore"]}
+    """The measurement node: local, but separate from the app's localhost node."""
 
     def test_bench_has_its_own_chain_rpc_and_deployment(self):
         self.root.deployment("bench", 31337)
@@ -254,30 +204,17 @@ class BenchNetworkTests(ContextTestCase):
                                          "RPC_URL": "http://127.0.0.1:8545"})
         self.assertEqual(ctx.rpc_url, "http://10.0.0.5:9999")
 
+    def test_bench_never_shares_localhost_files(self):
+        self.root.deployment("localhost", 1337)
+        with self.assertRaises(MissingDeploymentError) as caught:
+            self.ctx("bench").require_deployment()
+        self.assertIn("--network bench", str(caught.exception))
+        self.assertNotEqual(self.ctx("bench").state.models.primary,
+                            self.ctx("localhost").state.models.primary)
+
+
     def test_bench_signs_with_the_local_operator_key(self):
         self.assertEqual(self.ctx("bench").signing_key.reveal(), ANVIL_0)
-
-    def test_bench_ignores_the_legacy_file_and_local_address_keys(self):
-        self.root.legacy_deployment()
-        with self.assertRaises(MissingDeploymentError) as caught:
-            self.ctx("bench", environ=self.LOCAL_ENV).require_deployment()
-        self.assertIn("--network bench", str(caught.exception))
-
-    def test_bench_never_reads_legacy_flat_state(self):
-        ctx = self.ctx("bench")
-        state = ctx.state.models
-        state.base.mkdir(parents=True)
-        (state.base / "old.joblib").write_text("x", encoding="utf-8")
-        self.assertIsNone(state.find("old.joblib"))
-        self.assertEqual(state.primary.name, "bench")
-        self.assertIsNone(ctx.results.legacy_directory)
-
-    def test_localhost_keeps_its_legacy_fallbacks(self):
-        self.root.legacy_deployment()
-        self.assertTrue(self.ctx("localhost").require_deployment().source
-                        .endswith("deployed_addresses.json"))
-        self.assertIsNotNone(self.ctx("localhost").results.legacy_directory)
-
 
 class ResultsNamingTests(ContextTestCase):
     def _all_names(self, ctx, run_id):

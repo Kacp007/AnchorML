@@ -59,9 +59,11 @@ PARAM = "pipeline"
 VARIANTS = (0, 1, 2, 3)
 QUERY = ("A quiet, beautifully acted film with a clever script; "
          "I would happily watch it again.")
+# Training-matrix outputs (rows S2 and H1), looked up in the active network's
+# models folder when no --artifact is given.
 DEFAULT_ARTIFACTS = (
-    "models/matrix_logreg_s2000_v1.0.0.joblib",
-    "models/matrix_distilbert_s400_v1.0.0",
+    "matrix_logreg_s2000_v1.0.0.joblib",
+    "matrix_distilbert_s400_v1.0.0",
 )
 WARMUP_PIPELINES = 3
 
@@ -77,6 +79,20 @@ def resolve_artifact(path: Path, root: Path) -> Path:
     if not (resolved.is_file() or resolved.is_dir()):
         raise FileNotFoundError(f"Model artifact not found: {resolved}")
     return resolved
+
+
+def default_artifacts(ctx) -> List[Path]:
+    """The default artifacts in the network's models folder; all must exist."""
+    found, missing = [], []
+    for name in DEFAULT_ARTIFACTS:
+        path = ctx.state.models.find(name)
+        (found if path else missing).append(path or name)
+    if missing:
+        raise FileNotFoundError(
+            f"Default artifact(s) {', '.join(missing)} not found in {ctx.state.models.primary}: "
+            f"train them with `anchor-ml --network {ctx.network} training-matrix --only S2,H1` "
+            "or pass --artifact PATH.")
+    return found
 
 
 def artifact_hash(path: Path) -> str:
@@ -255,7 +271,7 @@ class OverheadScenario(Scenario):
 
 @register("overhead", "XIV: audit variants V0-V3 of one inference, once per --artifact")
 def build(bc, options: ScenarioOptions) -> List[OverheadScenario]:
-    artifacts: Sequence[Path] = options.artifacts or [Path(p) for p in DEFAULT_ARTIFACTS]
+    artifacts: Sequence[Path] = options.artifacts or default_artifacts(bc.ctx)
     if options.model_id is not None and len(artifacts) > 1:
         raise ValueError("--model-id names one registered artifact; give one --artifact")
     base = options.run_id or new_run_id()

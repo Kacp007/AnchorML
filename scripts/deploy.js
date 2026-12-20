@@ -8,11 +8,6 @@ const __dirname = path.dirname(__filename);
 
 const ROOT = path.join(__dirname, "..");
 const DEPLOYMENTS_DIR = path.join(ROOT, "deployments");
-// Legacy location, still written for the persistent local node (older
-// tooling reads it). Only `localhost` uses it: the measurement node (`bench`)
-// is local too, but must never share an address file with it.
-const LEGACY_PATH = path.join(ROOT, "deployed_addresses.json");
-const LEGACY_NETWORK = "localhost";
 const CONTRACTS = ["AccessRegistry", "AIModelRegistry", "ModelAudit", "InferenceStore"];
 // The network definition shared with the Python backend.
 const NETWORK_DEFS = JSON.parse(fs.readFileSync(path.join(ROOT, "networks.json"), "utf8")).networks;
@@ -29,17 +24,13 @@ function deploymentPath(networkName) {
 }
 
 function readSaved(networkName) {
-  const candidates = [deploymentPath(networkName)];
-  if (networkName === LEGACY_NETWORK) candidates.push(LEGACY_PATH);
-  for (const file of candidates) {
-    if (!fs.existsSync(file)) continue;
-    try {
-      return JSON.parse(fs.readFileSync(file, "utf8"));
-    } catch {
-      return null;
-    }
+  const file = deploymentPath(networkName);
+  if (!fs.existsSync(file)) return null;
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    return null;
   }
-  return null;
 }
 
 // With a persistent node (Anvil --state) or a public testnet the contracts
@@ -135,14 +126,6 @@ async function main() {
       console.log("Live contracts already deployed - reusing addresses:");
       for (const name of CONTRACTS) console.log(`  ${name.padEnd(16)} ${live[name]}`);
       console.log("(set FORCE_DEPLOY=1 to redeploy fresh contracts)");
-      // Migrate a legacy deployed_addresses.json into deployments/<network>.json.
-      const outPath = deploymentPath(networkName);
-      if (!fs.existsSync(outPath)) {
-        fs.mkdirSync(DEPLOYMENTS_DIR, { recursive: true });
-        const migrated = { ...live, network: networkName, chainId, deployBlock: live.deployBlock ?? 0 };
-        fs.writeFileSync(outPath, JSON.stringify(migrated, null, 2));
-        console.log("Addresses recorded in", outPath);
-      }
       return;
     }
   }
@@ -202,10 +185,6 @@ async function main() {
   const outPath = deploymentPath(networkName);
   fs.writeFileSync(outPath, JSON.stringify(addresses, null, 2));
   console.log("\nAddresses written to", outPath);
-  if (networkName === LEGACY_NETWORK) {
-    fs.writeFileSync(LEGACY_PATH, JSON.stringify(addresses, null, 2));
-    console.log("Addresses written to", LEGACY_PATH);
-  }
 }
 
 main()

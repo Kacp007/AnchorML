@@ -40,8 +40,6 @@ from typing import Any, Dict, List, Optional, Sequence
 from anchor_ml.core.context import PROJECT_ROOT
 
 ROOT = PROJECT_ROOT
-# Network-less progress file written before results were namespaced.
-LEGACY_PROGRESS_FILE = "training_matrix.json"
 
 # Sklearn + one C-contrast, then Hugging Face (Fast, small samples).
 MATRIX: List[Dict[str, Any]] = [
@@ -344,13 +342,12 @@ def _select_runs(only: Sequence[str], sklearn_only: bool) -> List[Dict[str, Any]
 
 
 def _load_summary(results) -> Dict[str, Any]:
-    for path in (results.training_matrix_progress(), results.legacy(LEGACY_PROGRESS_FILE)):
-        if path is None or not path.exists():
-            continue
+    path = results.training_matrix_progress()
+    if path.exists():
         try:
             return json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
-            continue
+            pass
     return {
         "schema_version": "1",
         "network": results.network,

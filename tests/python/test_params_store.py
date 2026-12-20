@@ -106,18 +106,6 @@ class PerNetworkSnapshotTests(unittest.TestCase):
             with Config.using(isolated_context(directory, "localhost")):
                 self.assertIsNone(read_params_snapshot(MODEL_HASH))
 
-    def test_localhost_still_reads_snapshots_written_before_namespacing(self):
-        with tempfile.TemporaryDirectory() as directory:
-            legacy = Path(directory) / "training-params"
-            legacy.mkdir()
-            (legacy / f"params_{MODEL_HASH}.json").write_text(
-                '{"model_hash": "%s", "training_params": {"C": 2.0}}' % MODEL_HASH,
-                encoding="utf-8")
-            with Config.using(isolated_context(directory, "localhost")):
-                self.assertEqual(read_params_snapshot(MODEL_HASH)["training_params"]["C"], 2.0)
-            with Config.using(isolated_context(directory, "baseSepolia")):
-                self.assertIsNone(read_params_snapshot(MODEL_HASH))
-
 
 if __name__ == "__main__":
     unittest.main()
