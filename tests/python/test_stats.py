@@ -1,7 +1,7 @@
 import statistics
 import unittest
 
-from anchor_ml.core.stats import format_pm, percentile, summarize
+from anchor_ml.core.stats import format_pm, ols_slope, percentile, summarize
 
 
 class StatsTests(unittest.TestCase):
@@ -37,6 +37,22 @@ class StatsTests(unittest.TestCase):
     def test_format_pm(self):
         self.assertEqual(format_pm(12.345, 0.5, 1), "12.3 ± 0.5")
         self.assertEqual(format_pm(None, None, 1), "")
+
+    def test_ols_slope_and_standard_error(self):
+        xs, ys = [1, 2, 3, 4, 5], [2.1, 3.9, 6.2, 7.8, 10.1]
+        slope, se, n = ols_slope(xs, ys)
+        # Reference values from statistics.linear_regression and the textbook SE.
+        self.assertAlmostEqual(slope, statistics.linear_regression(xs, ys).slope)
+        self.assertAlmostEqual(slope, 1.99)
+        self.assertAlmostEqual(se, 0.0597216, places=6)
+        self.assertEqual(n, 5)
+
+    def test_ols_slope_needs_three_points_and_varying_x(self):
+        self.assertIsNone(ols_slope([1, 2], [1, 2]))
+        self.assertIsNone(ols_slope([4, 4, 4], [1, 2, 3]))
+        # Pairs with a missing value are skipped.
+        slope, _, n = ols_slope([0, 1, None, 2, 3, 4], [0, 2, 9, 4, 6, ""])
+        self.assertEqual((slope, n), (2.0, 4))
 
 
 if __name__ == "__main__":

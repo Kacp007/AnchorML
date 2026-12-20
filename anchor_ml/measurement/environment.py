@@ -16,7 +16,7 @@ NETWORK_COLUMNS = [
     "avg_block_time_s", "block_sample", "block_gas_limit", "base_fee_gwei_start",
     "safe_lag_blocks", "finality_lag_blocks", "finality_lag_s", "finality_mode",
     "finality_semantics", "rpc_host", "account", "receipt_poll_s",
-    "finality_poll_s",
+    "finality_poll_s", "evm_snapshots",
 ]
 
 
@@ -39,6 +39,7 @@ def describe_network(
     network_nodes: Optional[str] = None,
     network_nodes_source: Optional[str] = None,
     block_sample: int = 100,
+    evm_snapshots: bool = False,
 ) -> Dict[str, Any]:
     """Snapshot of the chain and the RPC endpoint the run talks to.
 
@@ -47,7 +48,8 @@ def describe_network(
     cheap on a rate-limited RPC. JSON-RPC cannot report how many nodes a
     public network has; that number comes from the caller together with its
     source. ``rpc_peer_count`` is the RPC node's own peer count, which hosted
-    providers often hide.
+    providers often hide. ``evm_snapshots`` says whether the run reverts the
+    chain to a snapshot before every cell visit (``per_visit``) or not.
     """
     info: Dict[str, Any] = {
         "network": profile.key,
@@ -61,6 +63,7 @@ def describe_network(
         "account": account,
         "receipt_poll_s": profile.receipt_poll_s,
         "finality_poll_s": profile.finality_poll_s,
+        "evm_snapshots": "per_visit" if evm_snapshots else "off",
     }
     try:
         info["chain_id"] = int(w3.eth.chain_id)

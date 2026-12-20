@@ -63,7 +63,7 @@ class SequentialScenarioTests(unittest.TestCase):
             self.assertEqual(levels, {
                 ("series_ms", "repetition"), ("time_per_record_ms", "repetition"),
                 ("gas_per_record", "repetition"), ("sign_ms", "unit"), ("inclusion_ms", "unit"),
-                ("gas_used", "unit")})
+                ("gas_used", "unit"), ("inclusion_ms_per_1000_records", "drift")})
         totals = {r["k"]: r["n"] for r in rows if r["metric"] == "inclusion_ms"}
         self.assertEqual(totals, {"1": "2", "3": "6"})
         self.assertTrue(result.raw_path.name.startswith("bench_sequential_"))

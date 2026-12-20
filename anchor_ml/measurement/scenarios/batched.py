@@ -31,6 +31,12 @@ ends, after the finality wait.
 
 Not measured: a batched record's wait for its batch to fill, about
 (k - 1) / (2 lambda) at lambda records per second; it depends on traffic.
+
+With an EVM snapshot per visit (the ``bench`` profile) every visit starts
+from the same chain state, so batch ids repeat: each visit rewrites
+``batch_<id>.json``, and at the end of the run the file describes the batch
+the chain holds under that id. The reverted batches are gone from the chain
+and from the batch folder alike.
 """
 
 from __future__ import annotations

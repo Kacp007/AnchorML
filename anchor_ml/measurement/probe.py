@@ -5,9 +5,16 @@ measurement is handed to the :class:`FinalityTracker`.
 
 Time to inclusion runs from ``eth_sendRawTransaction`` returning until the
 receipt is observed (resolution: the profile's ``receipt_poll_s``), plus the
-coarser ``block.timestamp - submit time`` (1 s resolution). Block timestamps
-are fetched by :meth:`TxProbe.fill_block_timestamps` after the run, so that
-extra RPC call never falls inside a timed series or pipeline.
+coarser ``block.timestamp - submit time`` (1 s resolution; left empty in runs
+with EVM snapshots, whose reverts rewind the block clock). Block timestamps
+are fetched by :meth:`TxProbe.fill_block_timestamps` outside the timed series
+and pipelines: after the run, and before every ``evm_revert`` that would drop
+the blocks.
+
+Each measurement also carries ``stored_records``, the number of items the
+app's contracts hold before it (:meth:`TxProbe.count_stored_records` reads
+them; every successful transaction adds one, as each of the app's writes
+stores one item).
 """
 
 from __future__ import annotations
@@ -44,6 +51,22 @@ class TxProbe:
         self.inclusion_timeout_s = inclusion_timeout_s
         self.sent: List[TxMeasurement] = []
         self.in_flight: Optional[TxMeasurement] = None
+        # Items held by the app's contracts; None until read (or unreadable).
+        self.stored_records: Optional[int] = None
+        # False once the chain's clock stops following wall-clock time: each
+        # ``evm_revert`` rewinds Anvil's block timestamps by the time the
+        # reverted blocks covered, so ``inclusion_block_s`` would be wrong.
+        self.block_clock_comparable = True
+
+    def count_stored_records(self) -> Optional[int]:
+        """Read the contracts' item counts (four ``eth_call``); None if any fails."""
+        bc = self.bc
+        try:
+            self.stored_records = (bc.get_model_count() + bc.get_inference_count()
+                                   + bc.get_batch_count() + bc.get_audit_count())
+        except Exception:
+            self.stored_records = None
+        return self.stored_records
 
     def _send(self, call: ContractCall, *, op: str, iteration: int,
               warmup: bool) -> Tuple[TxMeasurement, Any]:
@@ -64,6 +87,7 @@ class TxProbe:
             submit_rpc_ms=sent.submit_ms,
             submitted_perf=sent.submitted_perf,
             submitted_unix=sent.submitted_unix,
+            stored_records=self.stored_records,
         )
         self.sent.append(m)
         self.in_flight = m
@@ -72,6 +96,8 @@ class TxProbe:
         m.block_number = int(receipt["blockNumber"])
         m.block_hash = to_hex(receipt.get("blockHash"))
         m.status = "success" if receipt_succeeded(receipt) else "reverted"
+        if m.status == "success" and self.stored_records is not None:
+            self.stored_records += 1
         cost = receipt_cost(receipt)
         m.gas_used = cost.gas_used
         m.effective_gas_price_wei = cost.effective_gas_price_wei
@@ -92,19 +118,28 @@ class TxProbe:
 
     def fill_block_timestamps(self) -> None:
         """Add block timestamps and ``inclusion_block_s`` to every sent
-        transaction with a block (one ``eth_getBlockByNumber`` per block)."""
-        timestamps = {}
+        transaction with a block (one ``eth_getBlockByNumber`` per block).
+
+        A block whose hash is no longer the transaction's (reverted or
+        reorganised away) leaves the timestamp empty.
+        """
+        blocks = {}
         for m in self.sent:
             if m.block_number is None or m.block_timestamp is not None:
                 continue
-            if m.block_number not in timestamps:
+            if m.block_number not in blocks:
                 try:
                     block = self.w3.eth.get_block(m.block_number)
-                    timestamps[m.block_number] = int(block["timestamp"])
+                    blocks[m.block_number] = (to_hex(block.get("hash")).lower(),
+                                              int(block["timestamp"]))
                 except Exception:
-                    timestamps[m.block_number] = None
-            m.block_timestamp = timestamps[m.block_number]
-            if m.block_timestamp is not None and m.submitted_unix:
+                    blocks[m.block_number] = ("", None)
+            block_hash, timestamp = blocks[m.block_number]
+            if m.block_hash and block_hash and block_hash != m.block_hash.lower():
+                continue
+            m.block_timestamp = timestamp
+            if (m.block_timestamp is not None and m.submitted_unix
+                    and self.block_clock_comparable):
                 # Coarse (1 s block timestamps); may be slightly negative when
                 # the block's slot started before the submit returned.
                 m.inclusion_block_s = m.block_timestamp - m.submitted_unix

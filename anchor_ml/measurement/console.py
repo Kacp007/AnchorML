@@ -10,7 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Callable, Optional, Sequence
 
-from anchor_ml.measurement.runner import REPETITION, Runner
+from anchor_ml.measurement.runner import DRIFT, REPETITION, Runner
 
 CONFIRM = ("y", "yes", "t", "tak")
 
@@ -26,6 +26,7 @@ def runner_options(
     network_nodes: Optional[str] = None,
     network_nodes_source: Optional[str] = None,
     block_sample: int = 100,
+    no_snapshot: bool = False,
 ) -> dict:
     """Runner keyword arguments from the shared run options of ``anchor-ml measure run``."""
     return dict(
@@ -37,6 +38,7 @@ def runner_options(
         network_nodes=network_nodes,
         network_nodes_source=network_nodes_source,
         block_sample=block_sample,
+        evm_snapshots=not no_snapshot,
     )
 
 
@@ -90,8 +92,11 @@ def execute(
     if result.finality_timeout:
         out(f"Incomplete: {result.finality_timeout}")
     for row in result.summary:
-        if row["level"] == REPETITION or row["metric"] in highlight:
-            label = row["param"] if int(row["k"] or 1) == 1 else f"{row['param']} k={row['k']}"
+        label = row["param"] if int(row["k"] or 1) == 1 else f"{row['param']} k={row['k']}"
+        if row["level"] == DRIFT:
+            slope = f"{row['mean_pm_sd']} ms per 1,000 stored records" if row["mean_pm_sd"] else row["note"]
+            out(f"  {label:20} {'drift':18} n={row['n']:<3} {slope}")
+        elif row["level"] == REPETITION or row["metric"] in highlight:
             out(f"  {label:20} {row['metric']:18} n={row['n']:<3} "
                 f"{row['mean_pm_sd']:>28}  median {row['median']}  p95 {row['p95']}")
     out(f"\nRaw:         {result.raw_path}")

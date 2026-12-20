@@ -175,6 +175,11 @@ class FakeProvider(BaseProvider):
             return self.transactions.get(params[0])
         if method == "eth_getLogs":
             return []
+        if method == "evm_snapshot":  # Anvil: ids count up from 0x0
+            self.snapshots = getattr(self, "snapshots", 0) + 1
+            return hex(self.snapshots - 1)
+        if method == "evm_revert":
+            return True
         raise NotImplementedError(method)
 
     def make_request(self, method, params):

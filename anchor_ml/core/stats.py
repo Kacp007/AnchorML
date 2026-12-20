@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import math
 import statistics
-from typing import Any, Dict, Iterable, List, Optional, Sequence
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 
 def clean(values: Iterable[Any]) -> List[float]:
@@ -51,6 +51,31 @@ def summarize(values: Iterable[Any]) -> Dict[str, Optional[float]]:
         "min": min(data),
         "max": max(data),
     }
+
+
+def ols_slope(xs: Sequence[Any], ys: Sequence[Any]) -> Optional[Tuple[float, float, int]]:
+    """Least-squares slope of *ys* on *xs*: (slope, standard error, n).
+
+    Pairs with a missing value are skipped. ``None`` when fewer than three
+    pairs remain or *xs* do not vary.
+    """
+    pairs = []
+    for x, y in zip(xs, ys):
+        cx, cy = clean([x]), clean([y])
+        if cx and cy:
+            pairs.append((cx[0], cy[0]))
+    n = len(pairs)
+    if n < 3:
+        return None
+    mean_x = sum(x for x, _ in pairs) / n
+    mean_y = sum(y for _, y in pairs) / n
+    sxx = sum((x - mean_x) ** 2 for x, _ in pairs)
+    if sxx == 0:
+        return None
+    slope = sum((x - mean_x) * (y - mean_y) for x, y in pairs) / sxx
+    intercept = mean_y - slope * mean_x
+    residual = sum((y - intercept - slope * x) ** 2 for x, y in pairs)
+    return slope, math.sqrt(residual / (n - 2) / sxx), n
 
 
 def format_pm(mean: Optional[float], sd: Optional[float], digits: int) -> str:

@@ -41,6 +41,10 @@ class TxMeasurement:
     block_number: Optional[int] = None
     block_hash: str = ""
     block_timestamp: Optional[int] = None
+    # Items the app's contracts held before this transaction (models,
+    # inference records, batches, audits): the chain-state size that Anvil's
+    # per-block work grows with. Read once per cell visit, counted locally.
+    stored_records: Optional[int] = None
     calldata_bytes: Optional[int] = None
     gas_limit: Optional[int] = None
     gas_used: Optional[int] = None

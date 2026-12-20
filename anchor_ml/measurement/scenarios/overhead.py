@@ -69,7 +69,7 @@ WARMUP_PIPELINES = 3
 
 UNIT_COLUMNS = ["variant", "order", "answer", "total_ms", "infer_ms", "hash_ms",
                 "store_ms", "audit_ms", "send_ms", "store_tx", "store_gas",
-                "audit_tx", "audit_gas"]
+                "audit_tx", "audit_gas", "stored_records"]
 
 
 def resolve_artifact(path: Path, root: Path) -> Path:
@@ -213,6 +213,7 @@ class OverheadScenario(Scenario):
         Only the pipeline runs between the clock reads; the row is built
         afterwards.
         """
+        stored_records = probe.stored_records
         t0 = time.perf_counter()
         answer = ops.infer_local(self.inference, str(self.artifact), QUERY).value
         t_infer = end = time.perf_counter()
@@ -230,7 +231,8 @@ class OverheadScenario(Scenario):
             end = time.perf_counter()
 
         row: Dict[str, Any] = {"variant": f"V{variant}", "order": order, "answer": answer,
-                               "infer_ms": _ms(t0, t_infer), "total_ms": _ms(t0, end)}
+                               "infer_ms": _ms(t0, t_infer), "total_ms": _ms(t0, end),
+                               "stored_records": stored_records}
         if variant >= 1:
             row["hash_ms"] = _ms(t_infer, t_hash)
         if variant >= 2:

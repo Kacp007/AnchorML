@@ -77,6 +77,9 @@ def list_scenarios():
               help="Where --network-nodes comes from (crawler, docs, date).")
 @click.option("--block-sample", type=int, default=100,
               help="Recent blocks the average block time is taken over.")
+@click.option("--no-snapshot", is_flag=True,
+              help="Do not revert to an EVM snapshot before every cell visit (bench only; "
+                   "the chain state then grows over the run).")
 @click.option("--out-dir", type=click.Path(path_type=Path), default=None,
               help="Output directory (default benchmark-results/<network>).")
 @click.option("--dry-run", is_flag=True,
@@ -86,7 +89,7 @@ def list_scenarios():
 @click.pass_obj
 def run(obj, scenario, reps, ks, artifacts, model_id, ops, warmup, seed, no_finality,
         finality_timeout, inclusion_timeout, network_nodes, network_nodes_source,
-        block_sample, out_dir, dry_run, yes):
+        block_sample, no_snapshot, out_dir, dry_run, yes):
     """Run SCENARIO (see `anchor-ml measure list`)."""
     from anchor_ml.core.context import DeploymentError
     from anchor_ml.measurement.console import execute, runner_options
@@ -122,7 +125,7 @@ def run(obj, scenario, reps, ks, artifacts, model_id, ops, warmup, seed, no_fina
         ctx, seed=seed, out_dir=out_dir, no_finality=no_finality,
         finality_timeout=finality_timeout, inclusion_timeout=inclusion_timeout,
         network_nodes=network_nodes, network_nodes_source=network_nodes_source,
-        block_sample=block_sample)
+        block_sample=block_sample, no_snapshot=no_snapshot)
     code = 0
     for i, item in enumerate(runs):
         if warmup is not None:

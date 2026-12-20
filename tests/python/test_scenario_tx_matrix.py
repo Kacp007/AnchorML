@@ -61,7 +61,10 @@ class TxMatrixRunTests(TxMatrixTestCase):
         self.assertEqual(list(rows[0]), SUMMARY_COLUMNS)
         self.assertEqual({r["param"] for r in rows}, {"registerModel", "storeRecord"})
         self.assertEqual({r["scenario"] for r in rows}, {"tx_matrix"})
-        self.assertEqual({r["level"] for r in rows}, {"unit"})
+        self.assertEqual({r["level"] for r in rows}, {"unit", "drift"})
+        drift = [r for r in rows if r["level"] == "drift"]
+        self.assertEqual({r["param"] for r in drift}, {"registerModel", "storeRecord"})
+        self.assertEqual({r["metric"] for r in drift}, {"inclusion_ms_per_1000_records"})
         gas = [r for r in rows if r["metric"] == "gas_used"]
         self.assertEqual({r["n"] for r in gas}, {"2"})
         safe = next(r for r in rows if r["metric"] == "safe_ms")

@@ -1,5 +1,5 @@
 {
-  "_comment": "Single network definition shared by the Python backend (backend/core/networks.py), Hardhat (hardhat.config.js) and start.ps1. Keys are the network names everywhere: ANCHOR_ML_NETWORK, --network flags and Hardhat networks.",
+  "_comment": "Single network definition shared by the Python package (anchor_ml/core/networks.py), Hardhat (hardhat.config.js) and start.ps1. Keys are the network names everywhere: ANCHOR_ML_NETWORK, --network flags and Hardhat networks.",
   "networks": {
     "localhost": {
       "display_name": "anchor-ml Anvil",
@@ -34,6 +34,7 @@
       "finality_mode": "instant",
       "receipt_poll_s": 0.01,
       "finality_poll_s": 0.5,
+      "evm_snapshots": true,
       "hardhat_chain_type": "l1",
       "docker_service": "anvil-bench"
     },

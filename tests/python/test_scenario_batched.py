@@ -105,9 +105,10 @@ class BatchedScenarioTests(BatchedTestCase):
     def test_summary_rows_for_every_cell_and_metric(self):
         scenario, result = self.run_scenario()
         rows = read_csv(result.summary_path)
-        self.assertEqual(len(rows), 2 * len(scenario.metrics))
-        self.assertEqual({r["level"] for r in rows}, {"repetition"})
-        self.assertEqual({r["n"] for r in rows}, {"2"})
+        self.assertEqual(len(rows), 2 * (len(scenario.metrics) + 1))
+        self.assertEqual({r["level"] for r in rows if r["level"] != "drift"}, {"repetition"})
+        self.assertEqual({r["k"] for r in rows if r["level"] == "drift"}, {"1", "4"})
+        self.assertEqual({r["n"] for r in rows if r["level"] != "drift"}, {"2"})
         safe = next(r for r in rows if r["metric"] == "safe_ms")
         self.assertEqual(safe["note"], "instant")
         self.assertEqual(result.cumulative_path.name, "bench_batched.csv")

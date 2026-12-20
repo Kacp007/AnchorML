@@ -7,12 +7,21 @@ metrics and how to run one **repetition** of a cell. The runner does the rest:
 1. describe the network (every summary row carries the description);
 2. start the finality tracker on networks with ``safe``/``finalized`` tags;
 3. the scenario's setup, then its warm-up (unmeasured);
-4. for each repetition, every cell once, in an order shuffled by
+4. on a profile with ``evm_snapshots`` (the measurement node), an
+   ``evm_snapshot`` of the chain after the warm-up;
+5. for each repetition, every cell once, in an order shuffled by
    ``random.Random(seed)``, so drift over time (fees, node load, caches)
-   spreads evenly over the cells instead of biasing whichever runs last;
-5. wait for finality of the measured transactions;
-6. summarise with ``core.stats``: one row per (cell, metric);
-7. write the CSVs named by ``ctx.results``.
+   spreads evenly over the cells instead of biasing whichever runs last.
+   With snapshots, each visit first reverts to the snapshot (and takes a new
+   one), so every series starts from the same chain state: Anvil's per-block
+   work grows with the state the contracts hold (about +7.8 ms of inclusion
+   per 1,000 stored records on Anvil 1.7.1), which would otherwise tie a
+   series' latency to everything measured before it;
+6. wait for finality of the measured transactions;
+7. summarise with ``core.stats``: one row per (cell, metric), plus per cell
+   with transactions a ``drift`` row: the OLS slope of ``inclusion_ms`` on
+   ``stored_records``, in ms per 1,000 records;
+8. write the CSVs named by ``ctx.results``.
 
 Metrics are **repetition-level** (one value per repetition, e.g. time per
 record of a whole series) or **unit-level** (one value per unit inside a
@@ -39,7 +48,7 @@ from anchor_ml.chain import ReceiptTimeout
 from anchor_ml.core.context import ResultsNaming
 from anchor_ml.core.csvio import append_csv, write_csv
 from anchor_ml.core.networks import FinalityMode
-from anchor_ml.core.stats import format_pm, summarize
+from anchor_ml.core.stats import format_pm, ols_slope, summarize
 from anchor_ml.measurement.environment import describe_network, NETWORK_COLUMNS
 from anchor_ml.measurement.finality import FinalityTracker
 from anchor_ml.measurement.preflight import PlannedCall, preflight
@@ -48,6 +57,9 @@ from anchor_ml.measurement.transactions import tx_row, TxMeasurement, utc_iso
 
 REPETITION = "repetition"
 UNIT = "unit"
+# Summary rows of the latency slope against the chain-state size.
+DRIFT = "drift"
+DRIFT_METRIC = "inclusion_ms_per_1000_records"
 
 SUMMARY_COLUMNS = (
     ["run_id", "scenario", "subject", "param", "k", "level", "metric", "unit", "n",
@@ -252,6 +264,7 @@ class Runner:
         network_nodes: Optional[str] = None,
         network_nodes_source: Optional[str] = None,
         block_sample: int = 100,
+        evm_snapshots: bool = True,
     ):
         self.bc = bc
         self.scenario = scenario
@@ -267,6 +280,9 @@ class Runner:
                                     network_nodes_source=network_nodes_source,
                                     block_sample=block_sample)
         self.use_tracker = track_finality and self.profile.finality_mode is FinalityMode.TAG
+        # Only where the profile allows it, never on a public network.
+        self.use_snapshots = (evm_snapshots and self.profile.evm_snapshots
+                              and not self.profile.is_public)
         self.tracker = FinalityTracker(bc.w3, self.profile.finality_poll_s)
         self.probe = TxProbe(
             bc, run_id=scenario.run_id,
@@ -285,7 +301,8 @@ class Runner:
 
     def describe_network(self) -> Dict[str, Any]:
         return describe_network(self.bc.w3, self.profile, account=self.bc.address,
-                                rpc_url=self.bc.ctx.rpc_url, **self.network_options)
+                                rpc_url=self.bc.ctx.rpc_url, evm_snapshots=self.use_snapshots,
+                                **self.network_options)
 
     def plan(self) -> List[List[Cell]]:
         """The cell order of every repetition, as :meth:`run` will visit them."""
@@ -306,7 +323,10 @@ class Runner:
             result.network = self.describe_network()
             if self.use_tracker:
                 self.tracker.start()
+            self.probe.count_stored_records()
             scenario.setup(self.probe, self.log)
+            # Setup may write outside the probe (e.g. registering a model).
+            self.probe.count_stored_records()
 
             current.update(phase="warmup", mark=len(self.probe.sent))
             if scenario.warmup_runs:
@@ -314,11 +334,26 @@ class Runner:
             for cell, unit in scenario.warmup(self.probe, self.log):
                 result.units.append(UnitRecord(cell, None, True, unit))
 
-            self.log(f"{self.repetitions} repetitions x {len(cells)} cells, seed {self.seed}")
+            self.log(f"{self.repetitions} repetitions x {len(cells)} cells, seed {self.seed}"
+                     + (", EVM snapshot reverted before every visit" if self.use_snapshots else ""))
+            snapshot = self._snapshot() if self.use_snapshots else None
+            if snapshot is not None:
+                # Reverts rewind the block clock: no block-time latency.
+                self.probe.fill_block_timestamps()
+                self.probe.block_clock_comparable = False
+            if snapshot is not None and not scenario.warmup_runs:
+                self.log("Note: no warm-up, so every visit starts before the first measured "
+                         "write (e.g. the first record of every series pays the cold-storage gas).")
             plan = visit_plan(self.seed, cells, self.repetitions)
             for repetition, (order, visit_seeds) in enumerate(plan):
                 result.visit_order.append(order)
                 for position, cell in enumerate(order):
+                    if snapshot is not None:
+                        # The previous visit's blocks go away with the revert.
+                        self.probe.fill_block_timestamps()
+                        self._revert(snapshot)
+                        snapshot = self._snapshot()
+                    self.probe.count_stored_records()
                     current.update(phase="measure", cell=cell, repetition=repetition,
                                    mark=len(self.probe.sent))
                     rep = scenario.run_repetition(
@@ -363,6 +398,19 @@ class Runner:
                 write_results(scenario, result, self.results)
         return result
 
+    def _rpc(self, method: str, params: list) -> Any:
+        response = self.bc.w3.provider.make_request(method, params)
+        if response.get("error"):
+            raise RuntimeError(f"{method} failed: {response['error']}")
+        return response.get("result")
+
+    def _snapshot(self) -> str:
+        return self._rpc("evm_snapshot", [])
+
+    def _revert(self, snapshot: str) -> None:
+        if self._rpc("evm_revert", [snapshot]) is not True:
+            raise RuntimeError(f"evm_revert to snapshot {snapshot} was refused")
+
     def _keep_unfinished(self, result: RunResult, current: Dict[str, Any],
                          exc: Optional[BaseException]) -> None:
         """Add transactions of the interrupted repetition (or warm-up) to the raw rows."""
@@ -394,9 +442,57 @@ def _round(value: Optional[float], digits: int) -> Any:
     return round(value, max(digits, 3))
 
 
+def drift_row(units: Sequence[Any]) -> Optional[Dict[str, Any]]:
+    """Fields of a cell's ``drift`` summary row; None without transactions.
+
+    ``mean`` is the OLS slope of ``inclusion_ms`` on ``stored_records`` in ms
+    per 1,000 records and ``sd`` its standard error. With an EVM snapshot per
+    visit, a one-transaction series never sees the state grow: the slope is
+    empty and the note says why.
+    """
+    txs = [u for u in units if isinstance(u, TxMeasurement)]
+    if not txs:
+        return None
+    pairs = [(m.stored_records, m.inclusion_ms) for m in txs
+             if m.stored_records is not None and m.inclusion_ms is not None]
+    fit = ols_slope([x for x, _ in pairs], [y for _, y in pairs])
+    if fit is None:
+        if len(pairs) > 1 and len({x for x, _ in pairs}) == 1:
+            reason = "stored_records constant across the cell's transactions"
+        else:
+            reason = "fewer than 3 transactions with stored_records"
+        return {"n": len(pairs), "mean": None, "sd": None, "mean_pm_sd": "", "note": reason}
+    slope, se, n = fit
+    low, high = min(x for x, _ in pairs), max(x for x, _ in pairs)
+    return {"n": n, "mean": slope * 1000, "sd": se * 1000,
+            "mean_pm_sd": format_pm(slope * 1000, se * 1000, 3),
+            "note": (f"OLS slope of inclusion_ms on stored_records {low}-{high}; "
+                     "sd = standard error")}
+
+
 def build_summary(scenario: Scenario, cells: Sequence[Cell], result: RunResult) -> List[Dict[str, Any]]:
-    """One row per (cell, metric); n = 0 rows when nothing was measured."""
+    """One row per (cell, metric), then a cell's drift row; n = 0 rows when
+    nothing was measured."""
     rows = []
+
+    def base(cell: Cell) -> Dict[str, Any]:
+        row: Dict[str, Any] = {
+            "run_id": result.run_id,
+            "scenario": scenario.key,
+            "subject": cell.subject or scenario.subject,
+            "param": cell.param,
+            "k": cell.k,
+            "repetitions": result.repetitions,
+            "warmup": scenario.warmup_runs,
+            "seed": result.seed,
+            "started_at": result.started_at,
+            "finished_at": result.finished_at,
+            "incomplete": result.incomplete or "",
+        }
+        for col in NETWORK_COLUMNS:
+            row[col] = result.network.get(col, "")
+        return row
+
     for cell in cells:
         units = [u.payload for u in result.units if u.cell == cell and u.counted]
         reps = [r.result for r in result.records if r.cell == cell]
@@ -408,12 +504,8 @@ def build_summary(scenario: Scenario, cells: Sequence[Cell], result: RunResult) 
                 values = [_value(u, metric.name) for u in units]
                 note = metric.note(units) if metric.note else ""
             stats = summarize(values)
-            row: Dict[str, Any] = {
-                "run_id": result.run_id,
-                "scenario": scenario.key,
-                "subject": cell.subject or scenario.subject,
-                "param": cell.param,
-                "k": cell.k,
+            rows.append({
+                **base(cell),
                 "level": metric.level,
                 "metric": metric.name,
                 "unit": metric.unit,
@@ -422,16 +514,14 @@ def build_summary(scenario: Scenario, cells: Sequence[Cell], result: RunResult) 
                    for k in ("mean", "sd", "median", "p95", "min", "max")},
                 "mean_pm_sd": format_pm(stats["mean"], stats["sd"], metric.digits),
                 "note": note,
-                "repetitions": result.repetitions,
-                "warmup": scenario.warmup_runs,
-                "seed": result.seed,
-                "started_at": result.started_at,
-                "finished_at": result.finished_at,
-                "incomplete": result.incomplete or "",
-            }
-            for col in NETWORK_COLUMNS:
-                row[col] = result.network.get(col, "")
-            rows.append(row)
+            })
+        drift = drift_row(units)
+        if drift is not None:
+            rows.append({
+                **base(cell), "level": DRIFT, "metric": DRIFT_METRIC, "unit": "ms",
+                **{k: "" for k in ("median", "p95", "min", "max")},
+                **drift, "mean": _round(drift["mean"], 3), "sd": _round(drift["sd"], 3),
+            })
     return rows
 
 

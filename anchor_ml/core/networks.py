@@ -49,6 +49,11 @@ class NetworkProfile:
     finality_mode: FinalityMode = FinalityMode.TAG
     receipt_poll_s: float = 0.25
     finality_poll_s: float = 4.0
+    # Dev node whose measurement runs revert to an ``evm_snapshot`` before
+    # every cell visit, so each series starts from the same chain state. Only
+    # the measurement node: on the app's own node a revert would also erase
+    # what the app wrote during the run. Never on a public network.
+    evm_snapshots: bool = False
 
     def as_dict(self) -> Dict:
         data = asdict(self)
@@ -75,6 +80,7 @@ _PROFILE_FIELDS = {
     "display_name", "chain_id", "layer", "stack", "is_public", "rpc_env",
     "default_rpc_url", "public_rpc_url", "explorer_url", "settlement",
     "finality_semantics", "finality_mode", "receipt_poll_s", "finality_poll_s",
+    "evm_snapshots",
 }
 
 
@@ -85,6 +91,8 @@ def load_profiles(path: Path = NETWORKS_FILE) -> Dict[str, NetworkProfile]:
     for key, raw in data["networks"].items():
         fields = {k: v for k, v in raw.items() if k in _PROFILE_FIELDS}
         fields["finality_mode"] = FinalityMode(fields.get("finality_mode", "tag"))
+        if fields.get("is_public") and fields.get("evm_snapshots"):
+            raise ValueError(f"{key}: evm_snapshots is for local dev nodes, never a public network")
         profiles[key] = NetworkProfile(key=key, **fields)
     return profiles
 
