@@ -5,7 +5,7 @@ A cell is one batch of k synthetic records (random query/answer hashes drawn
 from the visit's ``random.Random``, so a seed reproduces the batches). Each
 repetition goes through the app's batch path, ``batches.anchor_batch``: leaf
 hashing and tree build, the pending batch file, ``storeBatchRoot`` (sent and
-measured by the harness probe) and the final ``batch_<id>.json``. It then
+measured by the harness probe; the ``anchor_records_batch`` operation) and the final ``batch_<id>.json``. It then
 proves every record:
 
 * ``proof_gen_us``: all k proofs from the tree, mean per proof; their sizes
@@ -36,11 +36,11 @@ Not measured: a batched record's wait for its batch to fill, about
 from __future__ import annotations
 
 import random
-import time
 from typing import Any, Callable, List, Optional, Sequence, Tuple
 
 from anchor_ml.anchoring import merkle
-from anchor_ml.anchoring.batches import anchor_batch, index_records
+from anchor_ml.anchoring.batches import index_records
+from anchor_ml.measurement import ops
 from anchor_ml.measurement.preflight import PlannedCall
 from anchor_ml.measurement.probe import TxProbe
 from anchor_ml.measurement.synthetic import random_hash, SetupModel
@@ -139,8 +139,8 @@ class BatchedScenario(Scenario):
         units = []
         for i in range(self.warmup_runs):
             records = index_records([(random_hash(), random_hash())])
-            anchored = anchor_batch(self.bc, self.model_id, records,
-                                    sender=probe.sender(op=PARAM, iteration=i, warmup=True))
+            anchored = ops.anchor_records_batch(probe, self.model_id, records, op=PARAM,
+                                                iteration=i, warmup=True)
             units.append((None, anchored.measurement))
         return units
 
@@ -148,37 +148,28 @@ class BatchedScenario(Scenario):
                        rng: random.Random) -> RepetitionResult:
         k = cell.k
         records = index_records((_rng_hash(rng), _rng_hash(rng)) for _ in range(k))
-        anchored = anchor_batch(self.bc, self.model_id, records,
-                                sender=probe.sender(op=PARAM, iteration=repetition))
+        anchored = ops.anchor_records_batch(probe, self.model_id, records, op=PARAM,
+                                            iteration=repetition)
         root_tx = anchored.measurement
-        tree = anchored.tree
-        model_id = anchored.model_id
         records = anchored.records
 
-        started = time.perf_counter()
-        proofs = [tree.proof(i) for i in range(k)]
-        proof_gen_us = (time.perf_counter() - started) * 1e6 / k
+        generated = ops.batch_proofs(anchored.tree, k)
+        proofs = generated.value
+        proof_gen_us = generated.ms * 1000 / k
         sizes = [merkle.proof_size_bytes(p) for p in proofs]
 
-        root = tree.root
-        started = time.perf_counter()
-        in_app = [merkle.verify(root, merkle.leaf_hash(model_id, r.index, r.input_hash,
-                                                       r.output_hash), proof)
-                  for r, proof in zip(records, proofs)]
-        verify_app_us = (time.perf_counter() - started) * 1e6 / k
-        rejected = [i for i, ok in enumerate(in_app) if not ok]
+        in_app = ops.verify_in_app(anchored.tree.root, anchored.model_id, records, proofs)
+        verify_app_us = in_app.ms * 1000 / k
+        rejected = [i for i, ok in enumerate(in_app.value) if not ok]
         if rejected:
             raise VerificationFailed(
                 f"batch {anchored.batch_id}: in-app proof rejected for records {rejected[:10]}")
 
         checked, deepest = chain_sample([len(p) for p in proofs], rng, self.chain_check_limit)
         hex_proofs = {i: [merkle.to_hex(h) for h in proofs[i]] for i in checked}
-        started = time.perf_counter()
-        on_chain = [self.bc.verify_batch_record(anchored.batch_id, i, records[i].input_hash,
-                                                records[i].output_hash, hex_proofs[i])
-                    for i in checked]
-        verify_chain_ms = (time.perf_counter() - started) * 1000 / len(checked)
-        rejected = [i for i, ok in zip(checked, on_chain) if not ok]
+        on_chain = ops.verify_on_chain(self.bc, anchored.batch_id, records, hex_proofs, checked)
+        verify_chain_ms = on_chain.ms / len(checked)
+        rejected = [i for i, ok in zip(checked, on_chain.value) if not ok]
         if rejected:
             raise VerificationFailed(
                 f"batch {anchored.batch_id}: verifyBatchRecord returned false for "

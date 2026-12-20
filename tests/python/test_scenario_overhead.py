@@ -96,7 +96,7 @@ class OverheadScenarioTests(OverheadTestCase):
             self.assertEqual((row["store_gas"], row["audit_gas"]), ("40000", "40000"))
 
     def test_the_audit_payload_has_a_constant_size(self):
-        with mock.patch.object(self.bc, "record_audit", wraps=self.bc.record_audit) as audit:
+        with mock.patch.object(self.bc, "record_audit_call", wraps=self.bc.record_audit_call) as audit:
             self.run_scenario(repetitions=4)
         payloads = [call.kwargs for call in audit.call_args_list]
         self.assertEqual(len(payloads), 3 + 4)

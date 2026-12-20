@@ -7,7 +7,8 @@ inference pipeline, each executed in full:
 * V0: inference only (``InferenceService.infer``, the app's local path,
   including whatever model loading its backend does on every call);
 * V1: V0 + SHA-256 of the query and of the answer;
-* V2: V1 + ``storeRecord`` through ``store_inference``, up to the receipt;
+* V2: V1 + ``storeRecord``, sent through the run's transaction probe, up to
+  the receipt;
 * V3: V2 + ``recordAudit`` with the payload of the app's automatic audit
   (``canonical_json(report)``, score 100, ``sha256_json(report)``, passed).
   The report's details (tx hash, both hashes) have a fixed length, so the
@@ -26,6 +27,9 @@ inference times.
 One run measures one artifact (the cell's subject); ``anchor-ml measure run``
 runs the scenario once per ``--artifact``. Setup registers the artifact
 with its real hash; the warm-up is three full V3 pipelines.
+
+The actions are the measurement operations (``ops``); the variant and step
+times are clock reads around them.
 """
 
 from __future__ import annotations
@@ -35,7 +39,8 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from anchor_ml.core.hashing import canonical_json, sha256_directory, sha256_file, sha256_json, sha256_text
+from anchor_ml.core.hashing import sha256_directory, sha256_file, sha256_text
+from anchor_ml.measurement import ops
 from anchor_ml.measurement.preflight import PlannedCall
 from anchor_ml.measurement.probe import TxProbe
 from anchor_ml.measurement.synthetic import random_hash
@@ -58,7 +63,6 @@ DEFAULT_ARTIFACTS = (
     "models/matrix_logreg_s2000_v1.0.0.joblib",
     "models/matrix_distilbert_s400_v1.0.0",
 )
-AUDIT_TYPE = "inference"
 WARMUP_PIPELINES = 3
 
 UNIT_COLUMNS = ["variant", "order", "answer", "total_ms", "infer_ms", "hash_ms",
@@ -85,7 +89,7 @@ def artifact_hash(path: Path) -> str:
 def audit_report(model_id: int, tx_hash: str, input_hash: str, output_hash: str) -> Dict[str, Any]:
     """The report of the app's automatic audit of an inference record."""
     return {
-        "operation": AUDIT_TYPE,
+        "operation": "inference",
         "model_id": int(model_id),
         "passed": True,
         "details": {"tx_hash": tx_hash, "input_hash": input_hash, "output_hash": output_hash},
@@ -158,9 +162,7 @@ class OverheadScenario(Scenario):
         sample_in, sample_out = sha256_text(QUERY), sha256_text("positive")
         store = self.bc.store_inference_call(model_id, sample_in, sample_out)
         report = audit_report(model_id, random_hash(), sample_in, sample_out)
-        audit = self.bc.record_audit_call(
-            model_id=model_id, audit_type=AUDIT_TYPE, result=canonical_json(report),
-            score=100, report_hash=sha256_json(report), is_passed=True)
+        audit = self.bc.record_audit_call(**ops.audit_payload(model_id, report))
         planned = [
             # V2 and V3 each anchor the record; warm-up pipelines are V3.
             PlannedCall("storeRecord", store, 2 * repetitions + self.warmup_runs),
@@ -183,32 +185,32 @@ class OverheadScenario(Scenario):
 
     def warmup(self, probe: TxProbe, log: Callable[[str], None]) -> List[Tuple[Optional[Cell], Any]]:
         cell = self.cells()[0]
-        return [(cell, self.execute(3, order=i)) for i in range(self.warmup_runs)]
+        return [(cell, self.execute(probe, 3, order=i, warmup=True))
+                for i in range(self.warmup_runs)]
 
     # -- one pipeline --------------------------------------------------
 
-    def execute(self, variant: int, *, order: int = 0) -> Dict[str, Any]:
+    def execute(self, probe: TxProbe, variant: int, *, order: int = 0, iteration: int = 0,
+                warmup: bool = False) -> Dict[str, Any]:
         """Run variant *variant* (0-3) once; its timings as a unit row.
 
         Only the pipeline runs between the clock reads; the row is built
         afterwards.
         """
         t0 = time.perf_counter()
-        answer = self.inference.infer(QUERY, backend="local",
-                                      local_model_path=str(self.artifact))
+        answer = ops.infer_local(self.inference, str(self.artifact), QUERY).value
         t_infer = end = time.perf_counter()
         if variant >= 1:
-            input_hash = sha256_text(QUERY)
-            output_hash = sha256_text(answer)
+            input_hash, output_hash = ops.hash_record(QUERY, answer).value
             t_hash = end = time.perf_counter()
         if variant >= 2:
-            stored = self.bc.store_inference(self.model_id, input_hash, output_hash)
+            stored = ops.anchor_record(probe, self.model_id, input_hash, output_hash,
+                                       iteration=iteration, warmup=warmup)
             t_store = end = time.perf_counter()
         if variant >= 3:
-            report = audit_report(self.model_id, stored["tx_hash"], input_hash, output_hash)
-            audited = self.bc.record_audit(
-                model_id=self.model_id, audit_type=AUDIT_TYPE, result=canonical_json(report),
-                score=100, report_hash=sha256_json(report), is_passed=True)
+            report = audit_report(self.model_id, stored.tx_hash, input_hash, output_hash)
+            audited = ops.record_audit(probe, self.model_id, report,
+                                       iteration=iteration, warmup=warmup)
             end = time.perf_counter()
 
         row: Dict[str, Any] = {"variant": f"V{variant}", "order": order, "answer": answer,
@@ -216,21 +218,21 @@ class OverheadScenario(Scenario):
         if variant >= 1:
             row["hash_ms"] = _ms(t_infer, t_hash)
         if variant >= 2:
-            info = stored["receipt"]
-            row.update(store_ms=_ms(t_hash, t_store), store_tx=stored["tx_hash"],
-                       store_gas=info.gas_used,
+            row.update(store_ms=_ms(t_hash, t_store), store_tx=stored.tx_hash,
+                       store_gas=stored.gas_used,
                        # Up to eth_sendRawTransaction returning (the ABI
                        # encoding of the call, microseconds, is not included).
-                       send_ms=round(_ms(t0, t_hash) + info.sign_ms + info.submit_ms, 6))
+                       send_ms=round(_ms(t0, t_hash) + stored.sign_ms + stored.submit_rpc_ms, 6))
         if variant >= 3:
-            row.update(audit_ms=_ms(t_store, end), audit_tx=audited["tx_hash"],
-                       audit_gas=audited["receipt"].gas_used)
+            row.update(audit_ms=_ms(t_store, end), audit_tx=audited.tx_hash,
+                       audit_gas=audited.gas_used)
         return row
 
     def run_repetition(self, probe: TxProbe, cell: Cell, repetition: int,
                        rng: random.Random) -> RepetitionResult:
         order = rng.sample(VARIANTS, len(VARIANTS))
-        rows = {variant: self.execute(variant, order=i) for i, variant in enumerate(order)}
+        rows = {variant: self.execute(probe, variant, order=i, iteration=repetition)
+                for i, variant in enumerate(order)}
         v = {variant: rows[variant]["total_ms"] for variant in VARIANTS}
         answers = sorted({row["answer"] for row in rows.values()})
         return RepetitionResult(

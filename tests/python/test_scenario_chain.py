@@ -168,6 +168,23 @@ class ProbeTests(ChainTestCase):
         self.assertEqual(probe.sent, [m])
         self.assertIsNone(probe.in_flight)
 
+    def test_block_timestamps_are_fetched_after_the_measurement(self):
+        probe = TxProbe(self.bc, run_id="r1")
+        call = self.bc.store_inference_call(1, "11" * 32, "22" * 32)
+        first = probe.measure(call, op="store")
+        second = probe.measure(call, op="store")
+        # Measuring makes only the app's own calls (signing reads the latest
+        # block for fees); the tx's block is looked up afterwards.
+        while_measuring = self.provider.methods().count("eth_getBlockByNumber")
+        self.assertIsNone(first.block_timestamp)
+        probe.fill_block_timestamps()
+        self.assertIsNotNone(first.block_timestamp)
+        self.assertEqual(first.inclusion_block_s, first.block_timestamp - first.submitted_unix)
+        # One lookup per distinct block.
+        blocks = {first.block_number, second.block_number}
+        self.assertEqual(self.provider.methods().count("eth_getBlockByNumber") - while_measuring,
+                         len(blocks))
+
     def test_tag_networks_hand_the_measurement_to_the_tracker(self):
         self.project.deploy("baseSepolia", 84532)
         provider = FakeProvider()

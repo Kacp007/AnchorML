@@ -352,6 +352,7 @@ class Runner:
         finally:
             if self.use_tracker:
                 self.tracker.stop()
+            self.probe.fill_block_timestamps()
             for record in result.records:
                 record.result.resolve()
             if result.aborted:

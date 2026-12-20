@@ -5,7 +5,9 @@ measurement is handed to the :class:`FinalityTracker`.
 
 Time to inclusion runs from ``eth_sendRawTransaction`` returning until the
 receipt is observed (resolution: the profile's ``receipt_poll_s``), plus the
-coarser ``block.timestamp - submit time`` (1 s resolution).
+coarser ``block.timestamp - submit time`` (1 s resolution). Block timestamps
+are fetched by :meth:`TxProbe.fill_block_timestamps` after the run, so that
+extra RPC call never falls inside a timed series or pipeline.
 """
 
 from __future__ import annotations
@@ -61,6 +63,7 @@ class TxProbe:
             sign_ms=sent.sign_ms,
             submit_rpc_ms=sent.submit_ms,
             submitted_perf=sent.submitted_perf,
+            submitted_unix=sent.submitted_unix,
         )
         self.sent.append(m)
         self.in_flight = m
@@ -77,15 +80,6 @@ class TxProbe:
         m.l1_gas_used = cost.l1_gas_used
         m.cost_wei = cost.total_cost_wei
         m.cost_eth = None if cost.total_cost_wei is None else cost.total_cost_wei / WEI_PER_ETH
-        try:
-            block = self.w3.eth.get_block(m.block_number)
-            m.block_timestamp = int(block["timestamp"])
-            # Coarse (1 s block timestamps); may be slightly negative when the
-            # block's slot started before the submit returned.
-            m.inclusion_block_s = m.block_timestamp - sent.submitted_unix
-        except Exception:
-            pass
-
         if self.profile.finality_mode is FinalityMode.INSTANT:
             m.safe_ms = m.inclusion_ms
             m.finality_ms = m.inclusion_ms
@@ -95,6 +89,25 @@ class TxProbe:
             self.tracker.track(m)
         self.in_flight = None
         return m, receipt
+
+    def fill_block_timestamps(self) -> None:
+        """Add block timestamps and ``inclusion_block_s`` to every sent
+        transaction with a block (one ``eth_getBlockByNumber`` per block)."""
+        timestamps = {}
+        for m in self.sent:
+            if m.block_number is None or m.block_timestamp is not None:
+                continue
+            if m.block_number not in timestamps:
+                try:
+                    block = self.w3.eth.get_block(m.block_number)
+                    timestamps[m.block_number] = int(block["timestamp"])
+                except Exception:
+                    timestamps[m.block_number] = None
+            m.block_timestamp = timestamps[m.block_number]
+            if m.block_timestamp is not None and m.submitted_unix:
+                # Coarse (1 s block timestamps); may be slightly negative when
+                # the block's slot started before the submit returned.
+                m.inclusion_block_s = m.block_timestamp - m.submitted_unix
 
     def measure(self, call: ContractCall, *, op: str, iteration: int = 0,
                 warmup: bool = False) -> TxMeasurement:

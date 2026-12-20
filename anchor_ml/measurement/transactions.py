@@ -58,21 +58,25 @@ class TxMeasurement:
     safe_source: str = ""
     finality_ms: Optional[float] = None
     reorged: Optional[bool] = None
-    # Not exported: perf_counter value when the tx was handed to the node.
+    # Not exported: perf_counter value and Unix time when the tx was handed
+    # to the node.
     submitted_perf: float = field(default=0.0, repr=False)
+    submitted_unix: float = field(default=0.0, repr=False)
 
     @property
     def counted(self) -> bool:
         return not self.warmup and self.status == "success"
 
 
-TX_COLUMNS = [f.name for f in fields(TxMeasurement) if f.name != "submitted_perf"]
+_INTERNAL = ("submitted_perf", "submitted_unix")
+TX_COLUMNS = [f.name for f in fields(TxMeasurement) if f.name not in _INTERNAL]
 
 
 def tx_row(m: TxMeasurement) -> Dict[str, Any]:
     """A measurement as a CSV row (timings rounded, cost without float noise)."""
     data = asdict(m)
-    data.pop("submitted_perf", None)
+    for key in _INTERNAL:
+        data.pop(key, None)
     for key in ("sign_ms", "submit_rpc_ms", "inclusion_ms", "inclusion_block_s",
                 "safe_ms", "finality_ms"):
         if data.get(key) is not None:

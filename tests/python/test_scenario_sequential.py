@@ -39,7 +39,7 @@ class SequentialScenarioTests(unittest.TestCase):
         self.assertEqual(len([r for r in raw if r["warmup"] == "False"]), 8)
         self.assertEqual(len([r for r in raw if r["warmup"] == "True"]), 1)
         series = [r for r in raw if r["k"] == "3" and r["repetition"] == "1"]
-        self.assertEqual([r["index"] for r in series], ["0", "1", "2"])
+        self.assertEqual([r["iteration"] for r in series], ["0", "1", "2"])
 
     def test_per_record_metrics_follow_from_the_series(self):
         _, result = self.run_scenario()
@@ -50,7 +50,7 @@ class SequentialScenarioTests(unittest.TestCase):
             self.assertAlmostEqual(float(row["time_per_record_ms"]) * k, float(row["series_ms"]))
         units = [u.payload for u in result.units if not u.warmup]
         for record in result.records:
-            mine = [u.payload["gas_used"] for u in result.units
+            mine = [u.payload.gas_used for u in result.units
                     if u.cell == record.cell and u.repetition == record.repetition]
             self.assertEqual(record.result.metrics["gas_per_record"], sum(mine) / len(mine))
         self.assertEqual(len(units), 8)
@@ -62,8 +62,9 @@ class SequentialScenarioTests(unittest.TestCase):
             levels = {(r["metric"], r["level"]) for r in rows if r["k"] == k}
             self.assertEqual(levels, {
                 ("series_ms", "repetition"), ("time_per_record_ms", "repetition"),
-                ("gas_per_record", "repetition"), ("total_ms", "unit"), ("gas_used", "unit")})
-        totals = {r["k"]: r["n"] for r in rows if r["metric"] == "total_ms"}
+                ("gas_per_record", "repetition"), ("sign_ms", "unit"), ("inclusion_ms", "unit"),
+                ("gas_used", "unit")})
+        totals = {r["k"]: r["n"] for r in rows if r["metric"] == "inclusion_ms"}
         self.assertEqual(totals, {"1": "2", "3": "6"})
         self.assertTrue(result.raw_path.name.startswith("bench_sequential_"))
         self.assertEqual(result.cumulative_path.name, "bench_sequential.csv")
