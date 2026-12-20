@@ -11,7 +11,7 @@ if (fs.existsSync(ENV_FILE)) {
 }
 
 // networks.json is the single network definition shared with the Python
-// backend (backend/core/networks.py), so adding a chain means one entry there.
+// backend (anchor_ml/core/networks.py), so adding a chain means one entry there.
 // Public networks use configVariable(), which is resolved lazily: local work
 // needs none of their settings. Values come from the environment / .env or
 // from the Hardhat keystore: `npx hardhat keystore set TESTNET_PRIVATE_KEY`.
@@ -42,7 +42,7 @@ export default defineConfig({
   solidity: {
     version: "0.8.20",
     settings: {
-      // viaIR avoids "stack too deep" now that getModel returns many fields.
+      // viaIR avoids "stack too deep" in getModel's large return struct.
       viaIR: true,
       optimizer: {
         enabled: true,
@@ -52,7 +52,7 @@ export default defineConfig({
   },
   paths: {
     sources: "./contracts",
-    tests: "./test",
+    tests: { mocha: "./tests/contracts" },
     cache: "./cache",
     artifacts: "./artifacts"
   },

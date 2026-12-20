@@ -1,64 +1,75 @@
-# AI Audit System
+# anchor-ml
 
-Prototyp systemu audytu modeli AI połączony z blockchainem Ethereum.
-System umożliwia trening i rejestrację modeli, wykonywanie inferencji,
-weryfikację integralności oraz zapisywanie wyników audytów na niezmiennym
-rejestrze EVM.
+anchor-ml is an audit trail for machine-learning models, anchored on an EVM
+blockchain. It is a research tool at an early (alpha) stage.
 
-## Wymagania
+- **Models:** a trained model (scikit-learn or Hugging Face Transformers) is
+  fingerprinted with SHA-256. It is described by a provenance manifest
+  (dataset, parameters, metrics) and registered on chain.
+- **Inferences:** each inference stores the hashes of its query and answer on
+  chain, one record per inference or many records under one Merkle root.
+- **Later checks:** anyone holding the model, the manifest or the original
+  query and answer can recompute the hashes and compare them with what the
+  chain holds.
 
-- Windows PowerShell;
-- Node.js 22 lub nowszy;
-- Python 3.10 lub nowszy;
-- Docker Desktop z Docker Compose;
-- rozszerzenie MetaMask;
-- opcjonalnie karta NVIDIA dla treningu CUDA.
+It has three parts:
 
-## Instalacja
+| Part | What it is |
+|---|---|
+| Smart contracts (`contracts/`) | Four Solidity contracts: `AccessRegistry` (roles), `AIModelRegistry` (model fingerprints and provenance), `InferenceStore` (inference records and Merkle batch roots) and `ModelAudit` (audit results) |
+| Python package `anchor_ml` | Training, hashing, provenance, inference, chain access (Web3.py), the `anchor-ml` command line and the measurement harness |
+| Web app (`frontend/`) | A Streamlit app for training, inference, inspection and access control, with MetaMask sign-in |
+
+The chain is a local [Anvil](https://book.getfoundry.sh/anvil/) node in
+Docker, or the public Base Sepolia testnet.
+
+## Requirements
+
+- Windows with PowerShell (the start script is PowerShell; the Python and
+  Node parts are portable);
+- Node.js 22.12 or newer;
+- Python 3.10 or newer;
+- Docker Desktop with Docker Compose;
+- the MetaMask browser extension, for the web app;
+- optional: an NVIDIA GPU with CUDA, for faster Hugging Face training.
+
+## Installation
 
 ```powershell
-git clone <adres-repozytorium>
-cd AI-Audit-repo
+git clone <repository-url> anchor-ml
+cd anchor-ml
 
 npm install
 
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-
-# Wariant CPU:
-pip install -r backend\requirements-cpu.txt
-
-# Alternatywnie wariant NVIDIA CUDA:
-# pip install -r backend\requirements-gpu.txt
+pip install -r requirements-cpu.txt      # or: requirements-gpu.txt (CUDA)
 
 Copy-Item .env.example .env
 ```
 
-Opcjonalne integracje wymagają ustawienia w `.env`:
+The requirements files also install the `anchor_ml` package in editable
+mode, which provides the `anchor-ml` command. Without it,
+`python -m anchor_ml` from the repository root does the same.
 
-```dotenv
-HUGGINGFACE_TOKEN=
-HF_HUB_USER=
-OPENAI_API_KEY=
-```
+## Quick start
 
-## Uruchomienie
-
-Najpierw uruchom Docker Desktop, a następnie:
+Start Docker Desktop, then:
 
 ```powershell
 .\start.ps1
 ```
 
-Skrypt:
+The script:
+1. compiles and tests the contracts;
+2. starts Anvil on `http://127.0.0.1:8545` (chain id 1337);
+3. deploys the contracts, or reuses a live deployment;
+4. opens the app on `http://localhost:8501`.
 
-1. kompiluje i testuje kontrakty;
-2. uruchamia Anvil na `http://127.0.0.1:8545`;
-3. wdraża lub wykorzystuje istniejące kontrakty;
-4. zapisuje ich adresy w `deployments/localhost.json` (oraz w `.env`);
-5. uruchamia Streamlit na `http://localhost:8501`.
+`-SkipTests` and `-SkipDeploy` skip steps 1 and 3. `-Network NAME` picks
+another network.
 
-Ręczne uruchomienie:
+The same steps by hand:
 
 ```powershell
 npm run compile
@@ -68,158 +79,227 @@ npx hardhat run scripts/deploy.js --network localhost
 streamlit run frontend/app.py
 ```
 
-Stan blockchaina jest przechowywany w wolumenie Dockera. Pełne wyczyszczenie
-lokalnego chaina:
+The local chain is kept in a Docker volume, so records survive restarts.
+`docker compose down -v` deletes it.
 
-```powershell
-docker compose down -v
-```
+## Configuration
 
-## MetaMask
+`.env` (copied from `.env.example`) holds secrets and per-machine settings:
 
-Po otwarciu aplikacji:
+| Setting | Purpose |
+|---|---|
+| `ANCHOR_ML_NETWORK` | Default network: `localhost`, `bench` or `baseSepolia` |
+| `RPC_URL`, `PRIVATE_KEY` | RPC and operator key of the local node (defaults: Anvil's) |
+| `BASE_SEPOLIA_RPC_URL`, `TESTNET_PRIVATE_KEY` | RPC and signing key for Base Sepolia |
+| `INITIAL_AUDITOR` | Address that gets the auditor role on deploy (default: Anvil account #1) |
+| `SIWE_DOMAIN`, `SIWE_URI`, `SIWE_SESSION_MINUTES` | MetaMask sign-in |
+| `TX_RECEIPT_TIMEOUT`, `FINALITY_TIMEOUT` | Seconds to wait for inclusion and finality |
+| `HUGGINGFACE_TOKEN`, `HF_HUB_USER` | Gated Hub models and optional pushes to the Hub |
+| `OPENAI_API_KEY`, `OPENAI_MODEL` | The optional OpenAI inference backend |
+| `MODELS_DIR` and similar `*_DIR` | Where local state is kept |
 
-1. kliknij **Connect MetaMask**;
-2. użyj **Switch to AI Audit Anvil** (na testnecie: **Switch to Sepolia**);
-3. podpisz komunikat logowania;
-4. zatwierdzaj transakcje zapisu w MetaMask.
+Networks are defined in `networks.json`, which Hardhat, the deploy script,
+`start.ps1` and the Python package all read:
 
-Parametry sieci:
+| Network | Chain id | What it is |
+|---|---|---|
+| `localhost` | 1337 | The app's Anvil node (Docker service `anvil`, port 8545), persistent |
+| `bench` | 31337 | A second Anvil node for measurements (service `anvil-bench`, port 8546), no persistence |
+| `baseSepolia` | 84532 | Base Sepolia, an OP Stack L2 testnet |
 
-- RPC URL: `http://127.0.0.1:8545`;
-- Chain ID: `1337`;
-- symbol: `ETH`.
+Every command picks the network the same way, first match wins:
+1. the `--network` flag (or `-Network` for `start.ps1`);
+2. `ANCHOR_ML_NETWORK` in the environment;
+3. `ANCHOR_ML_NETWORK` in `.env`;
+4. `localhost`.
 
-Publiczne konta demonstracyjne:
+Each network has its own contract addresses (`deployments/<network>.json`).
+It also has its own local state: `models/`, `manifests/`, `training-params/`,
+`batches/` and `benchmark-results/`, each in a `<network>/` subfolder.
 
-| Rola | Adres | Klucz prywatny |
+## The web app
+
+Open the app and connect MetaMask:
+1. click **Connect MetaMask**;
+2. switch to the app's network when asked (**Switch to anchor-ml Anvil**
+   locally);
+3. sign the login message.
+
+Write actions are confirmed in MetaMask.
+
+| Page | Who sees it | What it does |
+|---|---|---|
+| Dashboard | everyone | An overview of what is recorded on chain |
+| Train model | auditors, admin | Train a model and register it with its manifest |
+| Inference | auditors, admin | Run an inference (local model, Hugging Face Hub, OpenAI) and store its record |
+| Inspect | everyone | Recompute hashes of a model, manifest or record and compare them with the chain |
+| Blockchain | everyone | The chain's blocks and the app's records in them |
+| Access control | admin | Grant and revoke the auditor role |
+
+Roles come from the `AccessRegistry` contract. The deploy script gives
+account #0 the admin and auditor roles and account #1 the auditor role; every
+other address can only read.
+
+To use the local node in MetaMask, add a network with RPC URL
+`http://127.0.0.1:8545`, chain id `1337` and symbol `ETH`, and import one of
+Anvil's public demo accounts:
+
+| Role | Address | Private key |
 |---|---|---|
 | Admin | `0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266` | `ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80` |
 | Auditor | `0x70997970C51812dc3A010C7d01b50e0d17dc79C8` | `59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d` |
-| User | `0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC` | `5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a` |
+| Read-only | `0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC` | `5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a` |
 
-Klucze są publiczne i służą wyłącznie do lokalnych testów. Nie wolno używać
-ich w publicznych sieciach ani przesyłać na nie prawdziwych środków.
+These keys are public. Use them only on the local node, never on a public
+network.
 
-## Publiczny testnet (Sepolia L1, Base Sepolia L2)
+## Command line
 
-Lokalny Anvil i testnety działają obok siebie. Sieć wybiera (pierwsze
-trafienie wygrywa): flaga `--network` (CLI, oba skrypty matryc) lub
-`-Network` (`start.ps1`), zmienna `AI_AUDIT_NETWORK` w środowisku procesu,
-ta sama zmienna w `.env`, a na końcu domyślnie `localhost`. Definicje sieci
-(chain id, warstwa, explorer, publiczny RPC dla MetaMask, finalność) są
-w jednym pliku `networks.json`, wspólnym dla Hardhata, skryptu deploy,
-`start.ps1` i backendu. Każda sieć ma własne adresy kontraktów
-(`deployments/<sieć>.json`), własne katalogi stanu (`models/<sieć>/`,
-`manifests/<sieć>/`, `training-params/<sieć>/`) i własne wyniki
-(`benchmark-results/<sieć>/`), więc dane z różnych łańcuchów się nie mieszają.
-
-| Sieć | Chain ID | Warstwa | Explorer |
-|---|---|---|---|
-| `localhost` | 1337 | Anvil (Docker) | brak |
-| `sepolia` | 11155111 | L1 (Ethereum PoS) | https://sepolia.etherscan.io |
-| `baseSepolia` | 84532 | L2 (OP Stack, rozliczana na Sepolii) | https://sepolia.basescan.org |
-
-### Konfiguracja
-
-1. Wygeneruj **nowy** klucz tylko do testnetu i zasil go z faucetu Sepolia
-   (dla Base Sepolia przenieś ETH oficjalnym bridge'em albo użyj faucetu Base).
-   Backend odmawia podpisywania na sieci publicznej każdym z 20 znanych kont
-   Anvila/Hardhata (sprawdzany jest adres), bo boty natychmiast przejmują
-   środki wysłane na te adresy.
-2. W `.env` uzupełnij:
-
-```dotenv
-SEPOLIA_RPC_URL=https://...        # np. Alchemy/Infura; klucz API zostaje po stronie serwera
-BASE_SEPOLIA_RPC_URL=https://...
-TESTNET_PRIVATE_KEY=0x...
-INITIAL_AUDITOR=                    # opcjonalnie adres MetaMask z AUDITOR_ROLE
+```text
+anchor-ml [--network NAME] [-v] COMMAND [OPTIONS]
 ```
 
-   Hardhat wczytuje `.env` sam. Klucz można też trzymać w keystore:
-   `npx hardhat keystore set TESTNET_PRIVATE_KEY`.
+| Command | What it does |
+|---|---|
+| `train` | Train a model, write its manifest and register it (`--backend`, `--dataset`, `--max-samples`, `-p KEY=VALUE`) |
+| `list-trainers` | The training backends and their default parameters |
+| `list-models` | Models registered on chain |
+| `infer` | Run an inference and store its record (`--backend huggingface\|local\|openai`) |
+| `list-records` | Inference records on chain |
+| `verify` | Check a stored record against the original query and answer |
+| `verify-proof` | Check a record of a Merkle batch, in the app and on chain |
+| `training-matrix` | Train and register a fixed set of models, one per process |
+| `measure list`, `measure run` | Measurement scenarios (see below) |
+| `benchmark` | Synthetic benchmark: hashing, chain calls and inference (see below) |
 
-3. Wdróż kontrakty i uruchom aplikację:
+Examples:
 
 ```powershell
-npm run deploy:sepolia               # albo: npm run deploy:base-sepolia
-.\start.ps1 -Network sepolia -SkipTests
+anchor-ml list-trainers
+anchor-ml train --backend sklearn/LogisticRegression --max-samples 2000 --model-name text_clf
+anchor-ml list-models
+anchor-ml infer --backend local --local-model text_clf_v1.0.0.joblib --model-id 1 -q "A great film."
+anchor-ml verify --record-id 1 -i "A great film." -o "positive"
 ```
 
-Skrypt deploy sprawdza chain id RPC względem `networks.json` i przerywa, jeśli
-saldo jest niższe od szacowanego kosztu wdrożenia. `start.ps1 -Network` ustawia
-sieć tylko na czas swojego działania i przywraca poprzednią wartość
-`AI_AUDIT_NETWORK` w powłoce.
+`anchor-ml COMMAND --help` lists every option.
 
-Na sieci publicznej każdy zapis podpisuje MetaMask zalogowanego portfela;
-podpisywanie kluczem operatora po stronie serwera działa tylko lokalnie.
-MetaMask zna Sepolię natywnie, więc aplikacja wywołuje tylko
-`wallet_switchEthereumChain`. Base Sepolia jest dodawana z publicznym RPC
-z profilu, a nigdy z `SEPOLIA_RPC_URL`, który może zawierać klucz API.
+## Measurements
 
-### Matryca transakcji
-
-`scripts/run_tx_matrix.py` wysyła `registerModel` i `storeRecord`, każdą
-operację 50 razy (domyślnie), po jednej transakcji rozgrzewkowej, która nie
-wchodzi do statystyk. Transakcje idą sekwencyjnie: każda czeka na włączenie
-do bloku przed następną. Finalność śledzi osobny wątek, który odpytuje tagi
-`safe` i `finalized`, więc cały przebieg na Sepolii trwa mniej więcej czas
-wysyłki plus jedno okno finalności (~15 min), a nie 100 × 15 min. Bez
-`--network` skrypt używa sieci rozwiązanej jak wszędzie indziej.
-`scripts/run_testnet_matrix.py` to przestarzały alias.
+The measurements run on the `bench` node, so they never mix with the app's
+data:
 
 ```powershell
-python scripts/run_tx_matrix.py --network sepolia --dry-run
-python scripts/run_tx_matrix.py --network sepolia `
-    --network-nodes <N> --network-nodes-source "<źródło, data>"
-python scripts/run_tx_matrix.py --network baseSepolia `
-    --network-nodes 1 --network-nodes-source "single sequencer"
-python scripts/run_tx_matrix.py --network localhost -n 3 --yes   # test lokalny
-python scripts/run_training_matrix.py --network sepolia --sklearn-only
+npm run compile
+docker compose up -d anvil-bench
+npx hardhat run scripts/deploy.js --network bench
+
+anchor-ml --network bench measure list
+anchor-ml --network bench measure run tx_matrix
+anchor-ml --network bench measure run sequential
+anchor-ml --network bench measure run batched
+anchor-ml --network bench measure run overhead
 ```
 
-Wyniki trafiają do `benchmark-results/<sieć>/` (UTF-8 z BOM, czytelne
-w Excelu), a każda nazwa pliku zaczyna się od nazwy sieci:
+| Scenario | Measures |
+|---|---|
+| `tx_matrix` | `registerModel` and `storeRecord`: gas, time to inclusion and to finality |
+| `sequential` | Series of k `storeRecord` transactions, one after another |
+| `batched` | k records under one Merkle root: root gas, gas per record, tree and proof times |
+| `overhead` | One inference with no audit, with hashing, with a stored record and with an audit record |
 
-- `<sieć>_tx_matrix_<run>_raw.csv`: wiersz na transakcję (gaz, cena, koszt
-  z opłatą L1 na L2, nonce, blok, `inclusion_ms`, `safe_ms`, `finality_ms`,
-  wykrycie reorgu);
-- `<sieć>_tx_matrix_<run>_summary.csv`: wiersz na parę (operacja, metryka),
-  z kolumnami n, średnia, SD (próbkowe), `mean_pm_sd` („średnia ± SD”),
-  mediana, P95 (interpolacja liniowa), min i max, `safe_source`, oraz opisem
-  sieci (wersja klienta, peery węzła RPC, liczba węzłów sieci ze źródłem,
-  średni czas bloku, opóźnienie `finalized`, warstwa, semantyka finalności);
-- `<sieć>_tx_matrix.csv`: podsumowania wszystkich kompletnych przebiegów na
-  tej sieci. Przebiegi niekompletne (przerwane błędem albo z transakcjami,
-  które nie osiągnęły `finalized` w limicie czasu) nie są dopisywane; ich
-  podsumowanie ma powód w kolumnie `incomplete`;
-- `<sieć>_training_matrix_<run>.csv` i `<sieć>_training_matrix.csv`: wyniki
-  matrycy treningowej z jednego przebiegu i zbiorczo (tylko udane wiersze).
+Common options of `measure run`:
 
-Uwagi metodologiczne:
+| Option | Meaning |
+|---|---|
+| `--reps N` | Repetitions of every cell |
+| `--k 1,10,100,1000` | Series or batch sizes (`sequential`, `batched`) |
+| `--seed S` | Reproduce the cell order and synthetic data of a run |
+| `--warmup N` | Unmeasured warm-up runs |
+| `--artifact PATH` | Model to measure (`overhead`, repeatable) |
+| `--model-id N` | Use a registered model instead of registering one |
+| `--no-snapshot` | On `bench`: do not reset the chain to a snapshot before every cell |
+| `--dry-run` | Check the setup and estimate the cost, send nothing |
+| `-y` | Do not ask before spending testnet ETH |
 
-- `inclusion_ms` to czas od zwrotu `eth_sendRawTransaction` do zobaczenia
-  receiptu, z rozdzielczością równą interwałowi odpytywania (0,25 s na
-  Sepolii, 0,05 s na Base). `inclusion_block_s` to zgrubna wartość
-  z timestampu bloku (rozdzielczość 1 s).
-- `finality_ms` ma rozdzielczość interwału odpytywania tagów (4 s). Na L2
-  `finalized` oznacza, że batch z blokiem jest sfinalizowany na L1. Gdy
-  provider nie obsługuje tagu `safe`, `safe_ms` jest wyprowadzane
-  z `finalized`, co odnotowuje kolumna `safe_source`.
-- Liczby węzłów całej sieci nie da się pobrać przez JSON-RPC, dlatego podaje
-  się ją flagą `--network-nodes` razem ze źródłem. `rpc_peer_count` to liczba
-  peerów samego węzła RPC; hostowani providerzy często jej nie udostępniają.
-- Na lokalnym Anvilu finalność jest równa włączeniu do bloku, bo nie ma tam
-  konsensusu.
-
-## Testy
+`overhead` measures two models from the training matrix by default. Train
+them on the same network first, or pass `--artifact`:
 
 ```powershell
-npm test
-python -m unittest discover -s backend/tests
-python -m compileall backend frontend scripts
+anchor-ml --network bench training-matrix --only S2 --only H1
 ```
 
-## Licencja
+Results are CSV files in `benchmark-results/<network>/`. A restart gives
+`bench` a fresh, empty chain; deploy again after it:
 
-MIT
+```powershell
+docker compose restart anvil-bench
+npx hardhat run scripts/deploy.js --network bench
+```
+
+### Synthetic benchmark
+
+A quick suite: SHA-256 of 1 KB to 10 MB in memory, `registerModel`,
+`storeRecord`, `getRecord`, inference, and inference with a stored record.
+Every call is timed as a whole. It runs on the selected network as that chain
+stands, so its times are not comparable with the scenarios above:
+
+```powershell
+anchor-ml --network bench benchmark -n 20
+```
+
+It sends about 3 x N transactions and writes
+`<network>_benchmark_<run>_raw.csv` and `_summary.csv` to
+`benchmark-results/<network>/`.
+
+## Base Sepolia
+
+1. Create a new key for the testnet only and fund it with Base Sepolia ETH.
+   On a public network anchor-ml refuses to sign with any of the 20 public
+   Anvil and Hardhat accounts.
+2. Set `BASE_SEPOLIA_RPC_URL` and `TESTNET_PRIVATE_KEY` in `.env`, and
+   optionally `INITIAL_AUDITOR` (your MetaMask address).
+3. Deploy, then start the app or run a measurement:
+
+```powershell
+npm run deploy:base-sepolia
+.\start.ps1 -Network baseSepolia -SkipTests
+anchor-ml --network baseSepolia measure run tx_matrix --dry-run
+anchor-ml --network baseSepolia measure run tx_matrix
+```
+
+On Base Sepolia every write in the app is signed in MetaMask. A measurement
+asks for confirmation before it sends transactions.
+
+## Tests
+
+```powershell
+npm test                                    # contracts (Hardhat)
+python -m unittest discover -s tests/python # Python package
+```
+
+## Project layout
+
+```text
+contracts/          Solidity contracts
+scripts/            deploy.js, merkle-vectors.js
+anchor_ml/
+  core/             configuration, networks, hashing, statistics, CSV output
+  chain/            contract access (BlockchainService) and wallet transactions
+  anchoring/        Merkle trees and batch anchoring
+  integrity/        verification and tampering simulation
+  provenance/       provenance manifests
+  training/         trainers and the training matrix
+  inference/        inference backends
+  measurement/      measurement harness and scenarios
+  cli/              the anchor-ml command line
+frontend/           Streamlit app
+tests/contracts/    Hardhat tests
+tests/python/       Python tests
+networks.json       network definitions
+docker-compose.yml  Anvil nodes
+```
+
+## License
+
+MIT, see [LICENSE](LICENSE).

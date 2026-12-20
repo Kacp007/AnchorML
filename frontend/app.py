@@ -9,7 +9,7 @@ from pathlib import Path
 # Ensure this folder is importable so ``import bootstrap`` works regardless of
 # how Streamlit launches the script; bootstrap then adds the backend package.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import bootstrap  # noqa: E402,F401  -- sets sys.path (backend + frontend)
+import bootstrap  # noqa: E402,F401  -- sets sys.path (anchor_ml + frontend)
 
 import streamlit as st  # noqa: E402
 
@@ -22,7 +22,7 @@ from components.wallet import (
 )
 
 st.set_page_config(
-    page_title="AI Audit",
+    page_title="anchor-ml",
     page_icon="🔗",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -42,7 +42,6 @@ read_pages = [
 write_pages = [
     st.Page(str(_pages_dir / "2_Train_Model.py"), title="Train model"),
     st.Page(str(_pages_dir / "3_Inference.py"), title="Inference"),
-    st.Page(str(_pages_dir / "5_Benchmarks.py"), title="Benchmarks"),
 ]
 pages = read_pages
 if auth.role in (AppRole.AUDITOR, AppRole.ADMIN):

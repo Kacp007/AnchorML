@@ -1,0 +1,42 @@
+# Shared Python dependencies (anchor_ml + Streamlit frontend).
+#
+# PyTorch is NOT listed here on purpose: the default PyPI wheel is often CPU-only
+# on Windows/Linux even when an NVIDIA GPU is present. Install torch via one of:
+#
+#   pip install -r requirements-cpu.txt    # default — works everywhere (no GPU)
+#   pip install -r requirements-gpu.txt      # NVIDIA GPU (CUDA 12.4 wheels)
+#
+# See README.md for how to verify torch.cuda.is_available().
+
+# Blockchain
+web3>=6.0.0
+
+# Configuration
+python-dotenv>=1.0.0
+
+# HTTP
+requests>=2.31.0
+
+# ML / AI (torch installed by requirements-cpu.txt or requirements-gpu.txt)
+huggingface_hub>=0.20.0
+transformers>=4.36.0
+datasets>=2.16.0
+scikit-learn>=1.3.0
+joblib>=1.3.0
+numpy>=1.24.0
+
+# System / hardware metrics (benchmarks)
+psutil>=5.9.0
+
+# Frontend (1.49 introduced the `width=` layout API and st.segmented_control)
+streamlit>=1.49.0
+streamlit-browser-web3>=0.3.0
+
+# CLI
+click>=8.1.0
+
+# OpenAI (optional -- only needed for ChatGPT backend)
+openai>=1.6.0
+
+# This project, editable (the `anchor-ml` command; run pip from the repo root)
+-e .

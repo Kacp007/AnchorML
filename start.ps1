@@ -1,15 +1,16 @@
 # ============================================================
-#  AI Audit System - full startup script
+#  anchor-ml - full startup script
 #  Usage:  .\start.ps1
-#          .\start.ps1 -Network sepolia
+#          .\start.ps1 -Network baseSepolia
 #  Flags:  -SkipTests   skip contract tests
 #          -SkipDeploy  skip deployment (use existing addresses)
 #          -Network     a key of networks.json: localhost (Anvil in Docker),
-#                       sepolia or baseSepolia (public testnets; see
-#                       README.md). Omitted: AI_AUDIT_NETWORK from the
+#                       bench (ephemeral measurement Anvil in Docker),
+#                       baseSepolia (public L2 testnet; see
+#                       README.md). Omitted: ANCHOR_ML_NETWORK from the
 #                       environment, else from .env, else localhost (the same
 #                       precedence as the Python entry points).
-#  The network applies to this run only: the shell's AI_AUDIT_NETWORK is
+#  The network applies to this run only: the shell's ANCHOR_ML_NETWORK is
 #  restored on exit.
 # ============================================================
 param(
@@ -23,10 +24,10 @@ $Root = $PSScriptRoot
 
 # networks.json is the single network definition (shared with Hardhat and the
 # Python backend), so the accepted names come from it rather than a fixed list.
-if (-not $Network) { $Network = $env:AI_AUDIT_NETWORK }
+if (-not $Network) { $Network = $env:ANCHOR_ML_NETWORK }
 $EnvFile = Join-Path $Root ".env"
 if (-not $Network -and (Test-Path $EnvFile)) {
-    $line = Select-String -Path $EnvFile -Pattern '^\s*AI_AUDIT_NETWORK\s*=\s*(.*?)\s*$' | Select-Object -Last 1
+    $line = Select-String -Path $EnvFile -Pattern '^\s*ANCHOR_ML_NETWORK\s*=\s*(.*?)\s*$' | Select-Object -Last 1
     if ($line) { $Network = $line.Matches[0].Groups[1].Value.Trim('"', "'") }
 }
 if (-not $Network) { $Network = "localhost" }
@@ -62,7 +63,7 @@ function Wait-Rpc {
     return $false
 }
 
-$PrevNetwork = $env:AI_AUDIT_NETWORK
+$PrevNetwork = $env:ANCHOR_ML_NETWORK
 Push-Location $Root
 try {
 
@@ -94,19 +95,22 @@ if (-not $SkipTests) {
 
 # The Python backend and frontend pick the chain from this variable; the
 # finally block below restores the shell's previous value.
-$env:AI_AUDIT_NETWORK = $Network
+$env:ANCHOR_ML_NETWORK = $Network
 
-# --- 3. start persistent Anvil node (Docker) ---------------------------------
-# Anvil persists chain state to a Docker volume (--state), so registered models
-# and inference records survive restarts. (Hardhat's node is in-memory only.)
+# --- 3. start the local Anvil node (Docker) ----------------------------------
+# networks.json names the compose service of each local network: `anvil`
+# persists chain state to a Docker volume (--state), so registered models and
+# inference records survive restarts; `anvil-bench` keeps no state.
+# (Hardhat's node is in-memory only.)
 if ($IsLocal) {
-Write-Step "Starting persistent Anvil node via Docker (port 8545)"
+$Service = if ($NetworkDef.docker_service) { $NetworkDef.docker_service } else { "anvil" }
+Write-Step "Starting Anvil node via Docker (service $Service, $($NetworkDef.default_rpc_url))"
 
 # Always run `up -d` so a changed docker-compose.yml recreates the container.
 # `docker compose` writes normal progress to stderr; relax EAP and use exit code.
 $prevEAP = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
-docker compose up -d anvil 2>&1 | ForEach-Object { Write-Host "    $_" }
+docker compose up -d $Service 2>&1 | ForEach-Object { Write-Host "    $_" }
 $composeExit = $LASTEXITCODE
 $ErrorActionPreference = $prevEAP
 if ($composeExit -ne 0) { Write-Fail "Failed to start Anvil container (exit $composeExit)" }
@@ -114,9 +118,9 @@ if ($composeExit -ne 0) { Write-Fail "Failed to start Anvil container (exit $com
 Write-Host "    Waiting for JSON-RPC (eth_blockNumber)…" -ForegroundColor DarkGray
 $nodeReady = Wait-Rpc -Url $NetworkDef.default_rpc_url -TimeoutSec 60
 if (-not $nodeReady) {
-    Write-Fail "Anvil did not respond to JSON-RPC within 60 s (check: docker logs ai-audit-anvil)"
+    Write-Fail "Anvil did not respond to JSON-RPC within 60 s (check: docker compose logs $Service)"
 }
-Write-OK "Node is up and accepting RPC (container ai-audit-anvil)"
+Write-OK "Node is up and accepting RPC (service $Service)"
 } else {
     Write-Step "Using public network '$($NetworkDef.display_name)' (no local node)"
     Write-Host "    $($NetworkDef.rpc_env) and TESTNET_PRIVATE_KEY come from .env or the Hardhat keystore." -ForegroundColor DarkGray
@@ -133,26 +137,7 @@ if (-not $SkipDeploy) {
     $ErrorActionPreference = $prevEAP
     if ($deployExit -ne 0) { Write-Fail "Deployment failed (exit $deployExit)" }
 
-    # The backend reads deployments/<network>.json directly; .env only mirrors
-    # the local deployment for older tooling.
-    $addrFile = Join-Path $Root "deployments\localhost.json"
-    if (-not (Test-Path $addrFile)) { $addrFile = Join-Path $Root "deployed_addresses.json" }
-    if ($IsLocal -and (Test-Path $addrFile)) {
-        $addrs = Get-Content $addrFile | ConvertFrom-Json
-        $envFile = Join-Path $Root ".env"
-        $envContent = Get-Content $envFile -Raw
-
-        if ($envContent -match "(?m)^ACCESS_ADDRESS=.*$") {
-            $envContent = $envContent -replace "(?m)^ACCESS_ADDRESS=.*$", "ACCESS_ADDRESS=$($addrs.AccessRegistry)"
-        } else {
-            $envContent = $envContent.TrimEnd() + "`nACCESS_ADDRESS=$($addrs.AccessRegistry)`n"
-        }
-        $envContent = $envContent -replace "(?m)^REGISTRY_ADDRESS=.*$",  "REGISTRY_ADDRESS=$($addrs.AIModelRegistry)"
-        $envContent = $envContent -replace "(?m)^AUDIT_ADDRESS=.*$",      "AUDIT_ADDRESS=$($addrs.ModelAudit)"
-        $envContent = $envContent -replace "(?m)^INFERENCE_ADDRESS=.*$",  "INFERENCE_ADDRESS=$($addrs.InferenceStore)"
-        Set-Content $envFile $envContent -NoNewline
-        Write-OK "Contract addresses written to .env"
-    }
+    # The backend reads deployments/<network>.json, written by the deploy script.
     Write-OK "Contracts deployed"
 } else {
     Write-Host "    [SKIP] Deployment skipped (-SkipDeploy)" -ForegroundColor Yellow
@@ -167,9 +152,9 @@ streamlit run (Join-Path $Root "frontend\app.py")
     # Leave the shell as it was: later commands must not be pinned to this
     # run's network.
     if ($null -eq $PrevNetwork) {
-        Remove-Item Env:AI_AUDIT_NETWORK -ErrorAction SilentlyContinue
+        Remove-Item Env:ANCHOR_ML_NETWORK -ErrorAction SilentlyContinue
     } else {
-        $env:AI_AUDIT_NETWORK = $PrevNetwork
+        $env:ANCHOR_ML_NETWORK = $PrevNetwork
     }
     Pop-Location
 }

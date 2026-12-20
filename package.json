@@ -1,7 +1,7 @@
 {
-  "name": "ai-audit-blockchain",
-  "version": "1.0.0",
-  "description": "AI Auditing on Blockchain - Smart Contracts",
+  "name": "anchor-ml",
+  "version": "2.0.0",
+  "description": "anchor-ml: blockchain-anchored audit trail for ML models (contracts and deploy scripts)",
   "main": "index.js",
   "engines": {
     "node": ">=22.12.0"
@@ -11,9 +11,8 @@
     "test": "hardhat test",
     "deploy": "hardhat run scripts/deploy.js",
     "deploy:local": "hardhat run scripts/deploy.js --network localhost",
-    "deploy:sepolia": "hardhat run scripts/deploy.js --network sepolia",
     "deploy:base-sepolia": "hardhat run scripts/deploy.js --network baseSepolia",
-    "debug-env": "node scripts/debug-hardhat-env.js"
+    "merkle-vectors": "node scripts/merkle-vectors.js"
   },
   "keywords": [
     "blockchain",
@@ -27,6 +26,7 @@
   "devDependencies": {
     "@nomicfoundation/hardhat-toolbox-mocha-ethers": "^3.0.3",
     "@openzeppelin/contracts": "^5.6.1",
+    "@openzeppelin/merkle-tree": "^1.0.8",
     "hardhat": "^3.1.12"
   },
   "type": "module"

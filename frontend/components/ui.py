@@ -2,8 +2,7 @@
 Shared Streamlit UI helpers.
 
 Centralising these keeps the pages consistent (headers, hash/transaction
-display, node-status banner, validation, error formatting) and removes
-duplicated snippets that previously lived in individual pages.
+display, node-status banner, validation, error formatting).
 """
 
 from __future__ import annotations
@@ -14,7 +13,7 @@ from typing import Any, Iterable, Mapping, Optional, Sequence
 
 import streamlit as st
 
-from core.formatting import (  # noqa: F401 -- re-exported for pages
+from anchor_ml.core.formatting import (  # noqa: F401 -- re-exported for pages
     format_accuracy,
     format_duration_ms,
     format_timestamp,
@@ -97,7 +96,7 @@ def copyable_fields(values: Mapping[str, Any]) -> None:
 @st.cache_resource(show_spinner=False)
 def _get_bc_for_wallet(wallet):
     """Create one cached service per wallet identity."""
-    from core.blockchain import BlockchainService
+    from anchor_ml.chain import BlockchainService
 
     return BlockchainService(wallet=wallet)
 
@@ -117,28 +116,6 @@ def get_bc(wallet=None):
     must therefore use the browser transaction bridge rather than a private key.
     """
     return _get_bc_for_wallet(wallet or get_active_wallet())
-
-
-def server_signing_allowed() -> bool:
-    """Whether the UI may sign with the server's operator key.
-
-    Only on the local dev chain. On a public network the operator key holds
-    real (testnet) ETH and ``msg.sender`` would not be the signed-in wallet,
-    so the UI never builds that signer there.
-    """
-    from core.config import Config
-
-    return not Config.IS_PUBLIC_NETWORK
-
-
-@st.cache_resource(show_spinner=False)
-def get_operator_bc():
-    """Local operator signer (Anvil account #0) for the UI benchmark only."""
-    from core.blockchain import BlockchainService
-
-    if not server_signing_allowed():
-        raise RuntimeError("Server-side signing is disabled on public networks.")
-    return BlockchainService()
 
 
 @st.cache_data(ttl=30, show_spinner=False)
@@ -228,7 +205,7 @@ def validate_label(value: str, field: str) -> Optional[str]:
 @st.cache_data(ttl=300, show_spinner=False)
 def _cached_hub_check(repo_id: str, repo_type: str) -> tuple[bool, str]:
     """Cache Hub existence lookups for 5 min to avoid repeated network calls."""
-    from training.hub import check_repo
+    from anchor_ml.training.hub import check_repo
 
     return check_repo(repo_id, repo_type)
 
@@ -236,7 +213,7 @@ def _cached_hub_check(repo_id: str, repo_type: str) -> tuple[bool, str]:
 @st.cache_data(ttl=300, show_spinner=False)
 def dataset_columns(repo_id: str) -> tuple[list[str], str]:
     """Cached column-name lookup for a Hub dataset. Returns ``(columns, note)``."""
-    from training.hub import list_dataset_columns
+    from anchor_ml.training.hub import list_dataset_columns
 
     return list_dataset_columns(repo_id.strip())
 
@@ -274,8 +251,8 @@ def friendly_error(e: object) -> str:
     Everything returned here is shown to the user, so it always passes
     through the context's redaction (RPC URL keys, private keys, API keys).
     """
-    from core.config import Config
-    from core.context import DeploymentError
+    from anchor_ml.core.config import Config
+    from anchor_ml.core.context import DeploymentError
 
     msg = Config.redact(e)
     if "AccessControlUnauthorizedAccount" in msg or "AuditorRoleRequired" in msg:
@@ -299,7 +276,7 @@ def friendly_error(e: object) -> str:
 
 def node_start_hint() -> str:
     """How to bring up / reach the node for the active network."""
-    from core.config import Config
+    from anchor_ml.core.config import Config
 
     if Config.IS_PUBLIC_NETWORK:
         return (
@@ -323,7 +300,7 @@ def short_hash(value: str, head: int = 10, tail: int = 6) -> str:
 
 def explorer_tx_url(tx_hash: Optional[str]) -> Optional[str]:
     """Block-explorer URL for *tx_hash* on the active network, if it has one."""
-    from core.config import Config
+    from anchor_ml.core.config import Config
 
     return Config.PROFILE.explorer_tx_url(tx_hash or "")
 
@@ -414,7 +391,7 @@ def sidebar_status() -> None:
             st.caption(node_start_hint())
             return
 
-        from core.config import Config
+        from anchor_ml.core.config import Config
 
         st.success(f"Connected · {Config.PROFILE.display_name}")
         st.caption(f"Account `{short_hash(bc.address, 8, 6)}`")

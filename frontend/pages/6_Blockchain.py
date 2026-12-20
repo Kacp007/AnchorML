@@ -1,10 +1,10 @@
 """Blockchain -- scrollable visualisation of the actual block chain + records."""
 
-import bootstrap  # noqa: F401  -- sets sys.path (backend + frontend)
+import bootstrap  # noqa: F401  -- sets sys.path (anchor_ml + frontend)
 
 import streamlit as st
 
-from core.config import Config
+from anchor_ml.core.config import Config
 
 from components.ui import (
     copyable_fields,
@@ -67,7 +67,8 @@ with col2:
     else:
         only_records = st.checkbox("Only blocks with records", value=False)
 
-_KIND_ICON = {"model": "🧠 MODEL", "inference": "💬 INFERENCE", "audit": "🛡 AUDIT"}
+_KIND_ICON = {"model": "🧠 MODEL", "inference": "💬 INFERENCE", "batch": "🌳 BATCH",
+              "audit": "🛡 AUDIT"}
 
 kinds = st.multiselect(
     "Event types to show",
@@ -75,7 +76,7 @@ kinds = st.multiselect(
     default=list(_KIND_ICON.keys()),
     format_func=lambda k: k.capitalize(),
     help="Filter which kinds of audit events are annotated on the blocks "
-    "(training/model registrations, inference records, audits).",
+    "(training/model registrations, inference records, batch roots, audits).",
 )
 kinds = set(kinds)
 

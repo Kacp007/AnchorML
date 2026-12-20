@@ -1,8 +1,8 @@
 {
-  "_comment": "Single network definition shared by the Python backend (backend/core/networks.py), Hardhat (hardhat.config.js) and start.ps1. Keys are the network names everywhere: AI_AUDIT_NETWORK, --network flags and Hardhat networks.",
+  "_comment": "Single network definition shared by the Python package (anchor_ml/core/networks.py), Hardhat (hardhat.config.js) and start.ps1. Keys are the network names everywhere: ANCHOR_ML_NETWORK, --network flags and Hardhat networks.",
   "networks": {
     "localhost": {
-      "display_name": "AI Audit Anvil",
+      "display_name": "anchor-ml Anvil",
       "chain_id": 1337,
       "layer": "L1",
       "stack": "anvil (local dev node, automine)",
@@ -16,24 +16,27 @@
       "finality_mode": "instant",
       "receipt_poll_s": 0.05,
       "finality_poll_s": 0.5,
-      "hardhat_chain_type": "l1"
+      "hardhat_chain_type": "l1",
+      "docker_service": "anvil"
     },
-    "sepolia": {
-      "display_name": "Sepolia",
-      "chain_id": 11155111,
+    "bench": {
+      "display_name": "anchor-ml Anvil (measurement)",
+      "chain_id": 31337,
       "layer": "L1",
-      "stack": "ethereum-pos (Casper FFG + LMD-GHOST)",
-      "is_public": true,
-      "rpc_env": "SEPOLIA_RPC_URL",
-      "default_rpc_url": "https://ethereum-sepolia-rpc.publicnode.com",
-      "public_rpc_url": "https://ethereum-sepolia-rpc.publicnode.com",
-      "explorer_url": "https://sepolia.etherscan.io",
+      "stack": "anvil (ephemeral measurement node, automine, no state dumps)",
+      "is_public": false,
+      "rpc_env": "BENCH_RPC_URL",
+      "default_rpc_url": "http://127.0.0.1:8546",
+      "public_rpc_url": "http://127.0.0.1:8546",
+      "explorer_url": "",
       "settlement": "",
-      "finality_semantics": "L1 PoS: finalized checkpoint (~2 epochs)",
-      "finality_mode": "tag",
-      "receipt_poll_s": 0.25,
-      "finality_poll_s": 4.0,
-      "hardhat_chain_type": "l1"
+      "finality_semantics": "dev node, no consensus: final on inclusion",
+      "finality_mode": "instant",
+      "receipt_poll_s": 0.01,
+      "finality_poll_s": 0.5,
+      "evm_snapshots": true,
+      "hardhat_chain_type": "l1",
+      "docker_service": "anvil-bench"
     },
     "baseSepolia": {
       "display_name": "Base Sepolia",
