@@ -292,9 +292,6 @@ class ResultsNaming:
     def training_matrix_progress(self) -> Path:
         return self._file("training_matrix_progress.json")
 
-    def general_benchmark(self) -> Path:
-        return self._file("general_latest.json")
-
     def legacy(self, name: str) -> Optional[Path]:
         """A pre-namespacing results file (local network only)."""
         if self.legacy_directory is None:

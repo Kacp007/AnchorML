@@ -156,4 +156,11 @@ def _describe(m: TxMeasurement) -> str:
 
 @register("tx_matrix", "XII: registerModel and storeRecord, one transaction per cell")
 def build(bc, options: ScenarioOptions) -> TxMatrixScenario:
-    return TxMatrixScenario(bc, model_id=options.model_id, run_id=options.run_id)
+    ops = OPS
+    if options.ops is not None:
+        known = {op.value: op for op in OPS}
+        unknown = [name for name in options.ops if name not in known]
+        if unknown or not options.ops:
+            raise ValueError(f"Unknown --ops {unknown}; choose from {', '.join(sorted(known))}")
+        ops = [known[name] for name in options.ops]
+    return TxMatrixScenario(bc, ops=ops, model_id=options.model_id, run_id=options.run_id)

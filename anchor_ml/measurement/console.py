@@ -1,5 +1,5 @@
 """
-The command-line flow shared by the measurement scripts.
+The command-line flow of a measurement run (``anchor-ml measure run``).
 
 Preflight and cost estimate, then either the dry-run network description or,
 after confirmation on public networks, the run itself and a short summary.
@@ -7,52 +7,36 @@ after confirmation on public networks, the run itself and a short summary.
 
 from __future__ import annotations
 
-import argparse
 from pathlib import Path
-from typing import Callable, Sequence
+from typing import Callable, Optional, Sequence
 
 from anchor_ml.measurement.runner import REPETITION, Runner
 
 CONFIRM = ("y", "yes", "t", "tak")
 
 
-def add_run_arguments(p: argparse.ArgumentParser) -> None:
-    """Options every measurement script accepts."""
-    p.add_argument("--no-finality", action="store_true",
-                   help="skip safe/finalized tracking (inclusion only)")
-    p.add_argument("--finality-timeout", type=float, default=None,
-                   help="seconds to wait for the last tx to finalize "
-                        "(default FINALITY_TIMEOUT, 1800)")
-    p.add_argument("--inclusion-timeout", type=float, default=None,
-                   help="seconds to wait for each tx's inclusion "
-                        "(default TX_RECEIPT_TIMEOUT)")
-    p.add_argument("--network-nodes", default=None,
-                   help="node count of the whole network (not available via RPC)")
-    p.add_argument("--network-nodes-source", default=None,
-                   help="where --network-nodes comes from (crawler, docs, date)")
-    p.add_argument("--block-sample", type=int, default=100,
-                   help="recent blocks the average block time is taken over")
-    p.add_argument("--seed", type=int, default=None,
-                   help="seed of the cell order (default: random, recorded in the CSV)")
-    p.add_argument("--out-dir", type=Path, default=None,
-                   help="output directory (default benchmark-results/<network>)")
-    p.add_argument("--dry-run", action="store_true",
-                   help="preflight, network description and cost estimate only")
-    p.add_argument("-y", "--yes", action="store_true",
-                   help="do not ask for confirmation before spending testnet ETH")
-
-
-def runner_options(args: argparse.Namespace, ctx) -> dict:
-    """Runner keyword arguments from the options of :func:`add_run_arguments`."""
+def runner_options(
+    ctx,
+    *,
+    seed: Optional[int] = None,
+    out_dir: Optional[Path] = None,
+    no_finality: bool = False,
+    finality_timeout: Optional[float] = None,
+    inclusion_timeout: Optional[float] = None,
+    network_nodes: Optional[str] = None,
+    network_nodes_source: Optional[str] = None,
+    block_sample: int = 100,
+) -> dict:
+    """Runner keyword arguments from the shared run options of ``anchor-ml measure run``."""
     return dict(
-        seed=args.seed,
-        results=ctx.results.in_dir(args.out_dir) if args.out_dir else ctx.results,
-        track_finality=not args.no_finality,
-        finality_timeout_s=args.finality_timeout,
-        inclusion_timeout_s=args.inclusion_timeout,
-        network_nodes=args.network_nodes,
-        network_nodes_source=args.network_nodes_source,
-        block_sample=args.block_sample,
+        seed=seed,
+        results=ctx.results.in_dir(out_dir) if out_dir else ctx.results,
+        track_finality=not no_finality,
+        finality_timeout_s=finality_timeout,
+        inclusion_timeout_s=inclusion_timeout,
+        network_nodes=network_nodes,
+        network_nodes_source=network_nodes_source,
+        block_sample=block_sample,
     )
 
 

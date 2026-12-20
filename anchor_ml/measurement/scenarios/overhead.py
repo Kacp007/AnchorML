@@ -23,7 +23,7 @@ timed where it runs (unit level: ``hash_ms``, ``store_ms``, ``audit_ms``),
 because a microsecond step cannot be resolved as a difference of two
 inference times.
 
-One run measures one artifact (the cell's subject); ``run_scenarios.py``
+One run measures one artifact (the cell's subject); ``anchor-ml measure run``
 runs the scenario once per ``--artifact``. Setup registers the artifact
 with its real hash; the warm-up is three full V3 pipelines.
 """

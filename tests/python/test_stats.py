@@ -1,7 +1,6 @@
 import statistics
 import unittest
 
-from anchor_ml.benchmark import BenchmarkResult
 from anchor_ml.core.stats import format_pm, percentile, summarize
 
 
@@ -38,11 +37,6 @@ class StatsTests(unittest.TestCase):
     def test_format_pm(self):
         self.assertEqual(format_pm(12.345, 0.5, 1), "12.3 ± 0.5")
         self.assertEqual(format_pm(None, None, 1), "")
-
-    def test_ui_benchmark_uses_the_same_percentile(self):
-        result = BenchmarkResult(name="x", iterations=100, times_ms=list(range(1, 101)))
-        self.assertAlmostEqual(result.p95_ms, 95.05)
-        self.assertAlmostEqual(result.p95_ms, summarize(range(1, 101))["p95"])
 
 
 if __name__ == "__main__":

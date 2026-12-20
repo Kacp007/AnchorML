@@ -227,10 +227,11 @@ class VerifyProofCommandTests(BatchTestCase):
     @classmethod
     def setUpClass(cls):
         # Imported here: the CLI pulls in the training and inference stacks.
-        from anchor_ml import cli
         from click.testing import CliRunner
+
+        from anchor_ml.cli import app
         from anchor_ml.core.config import Config
-        cls.cli = cli
+        cls.app = app
         cls.runner = CliRunner()
         cls.Config = Config
 
@@ -241,9 +242,9 @@ class VerifyProofCommandTests(BatchTestCase):
 
     def invoke(self, *args):
         with self.Config.using(self.ctx), \
-                mock.patch.object(self.cli, "activate_network", return_value=self.ctx), \
-                mock.patch.object(self.cli, "_bc", return_value=self.bc):
-            return self.runner.invoke(self.cli.cli, ["verify-proof", *args])
+                mock.patch.object(self.app, "activate_network", return_value=self.ctx), \
+                mock.patch.object(self.app, "blockchain", return_value=self.bc):
+            return self.runner.invoke(self.app.cli, ["verify-proof", *args])
 
     def test_texts_are_verified_in_the_app_and_on_chain(self):
         result = self.invoke("--batch-id", "1", "--index", "2", "-i", "query 2", "-o", "answer 2")

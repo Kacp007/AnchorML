@@ -1,5 +1,5 @@
 """
-The scenarios ``scripts/run_scenarios.py`` can run, by key.
+The scenarios ``anchor-ml measure run`` can run, by key.
 
 A scenario module registers a builder with :func:`register`; :func:`load`
 imports the known modules so their registrations run.
@@ -13,8 +13,8 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 # Scenario modules, imported by load().
-_MODULES = ("anchor_ml.measurement.scenarios.tx_matrix", "anchor_ml.measurement.scenarios.sequential", "anchor_ml.measurement.scenarios.batched",
-            "anchor_ml.measurement.scenarios.overhead")
+_MODULES = tuple(f"anchor_ml.measurement.scenarios.{name}"
+                 for name in ("tx_matrix", "sequential", "batched", "overhead"))
 
 
 @dataclass
@@ -28,6 +28,8 @@ class ScenarioOptions:
     artifacts: List[Path] = field(default_factory=list)
     # Existing model id to refer to instead of registering a setup model.
     model_id: Optional[int] = None
+    # Operations of the transaction matrix (--ops); None: all of them.
+    ops: Optional[List[str]] = None
 
 
 @dataclass(frozen=True)

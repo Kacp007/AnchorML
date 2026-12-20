@@ -42,7 +42,6 @@ read_pages = [
 write_pages = [
     st.Page(str(_pages_dir / "2_Train_Model.py"), title="Train model"),
     st.Page(str(_pages_dir / "3_Inference.py"), title="Inference"),
-    st.Page(str(_pages_dir / "5_Benchmarks.py"), title="Benchmarks"),
 ]
 pages = read_pages
 if auth.role in (AppRole.AUDITOR, AppRole.ADMIN):

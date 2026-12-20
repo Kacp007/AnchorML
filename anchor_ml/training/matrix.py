@@ -1,5 +1,4 @@
-#!/usr/bin/env python3
-"""Train and register the thesis evaluation matrix via the project CLI.
+"""The training matrix: train and register a fixed set of models (``anchor-ml training-matrix``).
 
 Each row is a single blocking ``anchor-ml train`` call: the next job starts
 only after training, hashing, provenance, and ``registerModel`` have
@@ -13,11 +12,11 @@ deployment for that network (``.\\start.ps1`` or ``npm run deploy:base-sepolia``
 
 Default (sklearn + Hugging Face, including DistilGPT-2)::
 
-    python scripts/run_training_matrix.py --network localhost
+    anchor-ml --network localhost training-matrix
 
 Sklearn only, on Base Sepolia::
 
-    python scripts/run_training_matrix.py --network baseSepolia --sklearn-only
+    anchor-ml --network baseSepolia training-matrix --sklearn-only
 
 Results go to ``benchmark-results/<network>/``:
 
@@ -29,7 +28,6 @@ Results go to ``benchmark-results/<network>/``:
 
 from __future__ import annotations
 
-import argparse
 import json
 import os
 import re
@@ -37,15 +35,13 @@ import subprocess
 import sys
 import time
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
-ROOT = Path(__file__).resolve().parents[1]
+from anchor_ml.core.context import PROJECT_ROOT
+
+ROOT = PROJECT_ROOT
 # Network-less progress file written before results were namespaced.
 LEGACY_PROGRESS_FILE = "training_matrix.json"
-
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
 
 # Sklearn + one C-contrast, then Hugging Face (Fast, small samples).
 MATRIX: List[Dict[str, Any]] = [
@@ -326,15 +322,15 @@ def _parse_train_output(text: str) -> Dict[str, Any]:
     return parsed
 
 
-def _select_runs(args: argparse.Namespace) -> List[Dict[str, Any]]:
-    wanted_ids = {item.strip().upper() for item in args.only} if args.only else None
+def _select_runs(only: Sequence[str], sklearn_only: bool) -> List[Dict[str, Any]]:
+    wanted_ids = {item.strip().upper() for item in only} if only else None
     selected = []
     for run in MATRIX:
         if wanted_ids is not None:
             if run["id"] in wanted_ids:
                 selected.append(run)
             continue
-        if run["group"] != "sklearn" and args.sklearn_only:
+        if run["group"] != "sklearn" and sklearn_only:
             continue
         selected.append(run)
     if wanted_ids:
@@ -395,77 +391,35 @@ def _print_summary_table(payload: Dict[str, Any]) -> None:
         )
 
 
-def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
-    from anchor_ml.core.networks import PROFILES
-
-    parser = argparse.ArgumentParser(
-        description="Train and register the evaluation matrix through the anchor-ml CLI",
-    )
-    parser.add_argument(
-        "--network",
-        choices=list(PROFILES),
-        default=None,
-        help="Chain to register on (default: ANCHOR_ML_NETWORK, else localhost).",
-    )
-    parser.add_argument(
-        "--only",
-        nargs="+",
-        metavar="ID",
-        help="Run these ids only (e.g. S1 S2 H1).",
-    )
-    parser.add_argument(
-        "--sklearn-only",
-        action="store_true",
-        help="Skip Hugging Face rows (S1–S6 and S2b only).",
-    )
-    parser.add_argument(
-        "--no-register",
-        action="store_true",
-        help="Train only; do not send registerModel transactions.",
-    )
-    parser.add_argument(
-        "--force",
-        action="store_true",
-        help="Train even if that name/version is already registered.",
-    )
-    parser.add_argument(
-        "--fail-fast",
-        action="store_true",
-        help="Stop on the first failed CLI invocation.",
-    )
-    parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Print the CLI commands and exit.",
-    )
-    args = parser.parse_args(argv)
-    return args
-
-
-def main(argv: Optional[Sequence[str]] = None) -> int:
+def run(
+    ctx,
+    *,
+    only: Sequence[str] = (),
+    sklearn_only: bool = False,
+    register: bool = True,
+    force: bool = False,
+    fail_fast: bool = False,
+    dry_run: bool = False,
+) -> int:
+    """Train (and register) the selected rows on *ctx*'s network; the exit code."""
     global _NETWORK
-    from anchor_ml.core.config import activate_network
     from anchor_ml.training import matrix_report
 
-    args = parse_args(argv)
-    ctx = activate_network(args.network)
     _NETWORK = ctx.network
     results = ctx.results
     run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    runs = _select_runs(args)
-    register = not args.no_register
+    runs = _select_runs(only, sklearn_only)
 
-    print(ctx.describe())
     print(f"{len(runs)} run(s) selected: {', '.join(run['id'] for run in runs)}")
     print("Jobs run one after another; the next starts only after train + "
           "registerModel have both finished.")
-    if args.dry_run:
+    if dry_run:
         for run in runs:
             print(f"\n# {run['id']}  {run['why']}")
             print(_format_cli(_train_command(run, register=register)))
         return 0
 
-    existing = _listed_models() if register and not args.force else {}
+    existing = _listed_models() if register and not force else {}
     summary = _load_summary(results)
     failures = 0
     csv_rows: List[Dict[str, Any]] = []
@@ -481,7 +435,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         key = f"{run['model_name']}@1.0.0"
         print(f"\n==> [{index}/{len(runs)}] {run['id']}  {run['backend']}  "
               f"n={run['max_samples']}  {run['why']}")
-        if not args.force and key in existing:
+        if not force and key in existing:
             print(f"    skip: already registered as model #{existing[key]}")
             save({
                 **run,
@@ -506,7 +460,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 "returncode": exc.returncode,
                 "model_version": "1.0.0",
             })
-            if args.fail_fast:
+            if fail_fast:
                 break
             continue
 
@@ -544,6 +498,3 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 1
     return 0
 
-
-if __name__ == "__main__":
-    sys.exit(main())

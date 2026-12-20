@@ -8,7 +8,6 @@ from typing import Any, Dict, List, Optional
 
 import streamlit as st
 
-from anchor_ml.benchmark import read_latest_general_benchmark
 from components.audit import queue_automatic_audit, render_automatic_audit_status
 from components import charts
 from components.ui import (
@@ -265,7 +264,6 @@ def _render_overview(bc, model) -> None:
     telemetry = read_training_telemetry(model.model_hash)
     _render_identity(model)
     _render_training_performance(telemetry)
-    _render_synthetic_comparison(telemetry)
     _render_provenance(model)
     _render_audits(bc, model)
 
@@ -329,57 +327,6 @@ def _render_training_performance(telemetry: Optional[Dict[str, Any]]) -> None:
     completed_at = training.get("completed_at")
     if started_at or completed_at:
         st.caption(f"Started: {started_at or 'n/a'} · Completed: {completed_at or 'n/a'}")
-
-
-def _render_synthetic_comparison(telemetry: Optional[Dict[str, Any]]) -> None:
-    """Compare this run's registerModel receipt to the last general benchmark."""
-    baseline = read_latest_general_benchmark()
-    registration = (telemetry or {}).get("registration") or {}
-    synthetic = ((baseline or {}).get("results") or {}).get("register") or {}
-    actual_gas = registration.get("gas_used")
-    synthetic_gas = synthetic.get("avg_gas")
-    if not actual_gas or not synthetic_gas:
-        if telemetry and registration.get("gas_used") and not baseline:
-            st.caption(
-                "Run the **Benchmarks** page once to compare this registration "
-                "against the synthetic `registerModel` baseline."
-            )
-        return
-
-    section(
-        "Synthetic baseline vs this registration",
-        "Gas is the comparable figure: the general suite uses empty "
-        "`training_params` and an operator key, while this run stores the "
-        "real JSON and waits on MetaMask.",
-    )
-    delta = float(actual_gas) - float(synthetic_gas)
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Synthetic register gas", f"{synthetic_gas:,.0f}")
-    c2.metric("This registration gas", f"{actual_gas:,.0f}")
-    c3.metric("Difference", f"{delta:+,.0f}")
-    st.altair_chart(
-        charts.named_bar_chart(
-            [
-                {"label": "Synthetic registerModel", "value": float(synthetic_gas)},
-                {"label": "This training", "value": float(actual_gas)},
-            ],
-            title="registerModel gas: baseline vs this run",
-            value_title="Gas units",
-        ),
-        width="stretch",
-    )
-
-    synthetic_ms = synthetic.get("avg_ms")
-    actual_ms = registration.get("total_ms")
-    if isinstance(synthetic_ms, (int, float)) and isinstance(actual_ms, (int, float)):
-        st.caption(
-            f"Latency is not like-for-like: synthetic average "
-            f"{format_duration_ms(synthetic_ms)} (operator key, instant Anvil mine) "
-            f"vs this run {format_duration_ms(actual_ms)} (includes wallet confirmation)."
-        )
-    saved_at = (baseline or {}).get("saved_at")
-    if saved_at:
-        st.caption(f"Baseline saved {saved_at}.")
 
 
 def _render_provenance(model) -> None:
@@ -522,7 +469,6 @@ def _render_artifact_check(model) -> None:
         f"Recompute took {format_duration_ms(result.get('elapsed_ms'))} "
         f"over {result.get('size_bytes', 0):,} bytes."
     )
-    _render_hash_time_comparison(result)
     if not result["passed"]:
         st.caption(
             "If parameters differ this is likely a retrained model; if they "
@@ -538,29 +484,6 @@ def _artifact_size_bytes(source: str) -> int:
     if path.is_dir():
         return sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
     return 0
-
-
-def _render_hash_time_comparison(result: Dict[str, Any]) -> None:
-    baseline = read_latest_general_benchmark()
-    hashing = ((baseline or {}).get("results") or {}).get("hashing") or []
-    size_bytes = result.get("size_bytes") or 0
-    elapsed = result.get("elapsed_ms")
-    if not hashing or not size_bytes or not isinstance(elapsed, (int, float)):
-        return
-    size_kb = size_bytes / 1024
-    nearest = min(
-        hashing,
-        key=lambda row: abs(float(row.get("size_kb") or 0) - size_kb),
-    )
-    synthetic_ms = nearest.get("avg_ms")
-    synthetic_kb = nearest.get("size_kb")
-    if not isinstance(synthetic_ms, (int, float)):
-        return
-    st.caption(
-        f"Nearest synthetic SHA-256 baseline: {synthetic_kb:g} KB in "
-        f"{format_duration_ms(synthetic_ms)} (in-memory random bytes). "
-        f"This recompute is disk-bound and includes the full artifact tree."
-    )
 
 
 def _render_claimed_hash_check(model) -> None:

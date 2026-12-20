@@ -286,7 +286,6 @@ class ResultsNamingTests(ContextTestCase):
             r.tx_matrix_raw(run_id), r.tx_matrix_summary(run_id),
             r.tx_matrix_cumulative(), r.training_matrix_run(run_id),
             r.training_matrix_cumulative(), r.training_matrix_progress(),
-            r.general_benchmark(),
         ]
 
     def test_every_name_carries_the_network(self):

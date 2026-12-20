@@ -1,4 +1,4 @@
-"""CSV export of the training matrix (``scripts/run_training_matrix.py``).
+"""CSV export of the training matrix (``anchor_ml.training.matrix``).
 
 One CSV per run and one cumulative CSV per network, named by the network
 context's results policy. Only rows that trained in this run (status ``ok``)
