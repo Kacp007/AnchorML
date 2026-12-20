@@ -33,10 +33,9 @@ function readSaved(networkName) {
   }
 }
 
-// With a persistent node (Anvil --state) or a public testnet the contracts
-// survive restarts, so we must NOT redeploy every time or we orphan all
-// previously stored records. Returns the saved deployment when every recorded
-// address still has bytecode on this chain.
+// A persistent node (Anvil --state) or a public testnet keeps the contracts
+// across restarts, and redeploying would orphan their records. Returns the
+// saved deployment when every recorded address still has bytecode here.
 async function existingDeploymentIsLive(ethers, networkName, chainId) {
   const saved = readSaved(networkName);
   if (!saved) return false;
@@ -47,16 +46,15 @@ async function existingDeploymentIsLive(ethers, networkName, chainId) {
     const code = await ethers.provider.getCode(addr);
     if (!code || code === "0x") return false;
   }
-  // A pre-integration deployment can still have bytecode at the saved
-  // addresses. Verify the shared role registry and constructor wiring.
+  // Bytecode alone is not enough: the registry must point at the saved
+  // AccessRegistry.
   try {
     const access = await ethers.getContractAt("AccessRegistry", saved.AccessRegistry);
     const registry = await ethers.getContractAt("AIModelRegistry", saved.AIModelRegistry);
     if ((await registry.accessRegistry()).toLowerCase() !== (await access.getAddress()).toLowerCase()) {
       return false;
     }
-    // An InferenceStore deployed before batched anchoring has no batchCount():
-    // it must be replaced, not reused.
+    // An InferenceStore without batchCount() lacks batched anchoring: replace it.
     const inference = await ethers.getContractAt("InferenceStore", saved.InferenceStore);
     await inference.batchCount();
   } catch {
@@ -99,7 +97,7 @@ async function main() {
   // `--network hardhat` for an in-process smoke run.
   const requested = hre.globalOptions?.network ?? (process.env.ANCHOR_ML_NETWORK || undefined);
   const params = requested ? { network: requested } : undefined;
-  // getOrCreate() replaces the deprecated connect() in newer Hardhat 3 releases.
+  // getOrCreate(): connect() is deprecated in Hardhat 3.
   const connection = hre.network.getOrCreate
     ? await hre.network.getOrCreate(params)
     : await hre.network.connect(params);

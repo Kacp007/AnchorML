@@ -4,9 +4,9 @@ Scenario XIII, batched anchoring: k inference records under one Merkle root.
 A cell is one batch of k synthetic records (random query/answer hashes drawn
 from the visit's ``random.Random``, so a seed reproduces the batches). Each
 repetition goes through the app's batch path, ``batches.anchor_batch``: leaf
-hashing and tree build, the pending batch file, ``storeBatchRoot`` (sent and
-measured by the harness probe; the ``anchor_records_batch`` operation) and the final ``batch_<id>.json``. It then
-proves every record:
+hashing and tree build, the pending batch file, ``storeBatchRoot`` (the
+``anchor_records_batch`` operation, sent and measured by the harness probe)
+and the final ``batch_<id>.json``. It then proves every record:
 
 * ``proof_gen_us``: all k proofs from the tree, mean per proof; their sizes
   give ``proof_bytes_mean`` and ``proof_bytes_max`` (32 bytes per hash);

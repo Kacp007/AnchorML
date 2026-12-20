@@ -41,7 +41,7 @@ from anchor_ml.core.context import PROJECT_ROOT
 
 ROOT = PROJECT_ROOT
 
-# Sklearn + one C-contrast, then Hugging Face (Fast, small samples).
+# sklearn rows first (one pair differs only in C), then small Hugging Face runs.
 MATRIX: List[Dict[str, Any]] = [
     {
         "id": "S1",

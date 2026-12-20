@@ -3,8 +3,8 @@ Descriptive statistics shared by every benchmark report.
 
 Percentiles use linear interpolation between closest ranks (Hyndman & Fan
 type 7; numpy's default and ``statistics.quantiles(method="inclusive")``),
-so "P95" means the same thing in the UI benchmark, the training matrix and
-the transaction matrix.
+so "P95" means the same thing in every scenario, the synthetic benchmark
+and the training matrix.
 """
 
 from __future__ import annotations

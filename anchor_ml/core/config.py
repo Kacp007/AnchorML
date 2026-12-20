@@ -6,8 +6,8 @@ the process environment and the root ``.env``. Entry points that take a
 ``--network`` flag call :func:`activate_network` before building services;
 nothing else should switch networks inside a running process.
 
-New code should take a context explicitly. ``Config`` keeps the old
-attribute names so existing callers keep working.
+Prefer passing a context explicitly; ``Config`` exposes the active one as
+class attributes for module-level callers.
 """
 
 from __future__ import annotations
@@ -51,7 +51,7 @@ class Config:
     OPENAI_MODEL: str  # default chat model of the ChatGPT inference backend
     HF_HUB_USER: str  # Hugging Face Hub user for optional model pushes
 
-    # Per-network local state (write locations; see CONTEXT.state for reads)
+    # Per-network local state (write locations; read through ``ctx.state``)
     MODELS_DIR: str
     MANIFESTS_DIR: str
     BENCHMARK_RESULTS_DIR: str

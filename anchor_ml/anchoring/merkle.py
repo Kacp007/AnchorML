@@ -16,7 +16,7 @@ proof built here verifies in the contract and vice versa (ADR 0001):
   has root = leaf and an empty proof.
 
 Pure: no chain access and no I/O. Hashes come back as raw 32-byte values;
-inputs also accept hex, with or without ``0x``. ``tests/fixtures/merkle_vectors.json``
+inputs also accept hex, with or without ``0x``. ``tests/python/fixtures/merkle_vectors.json``
 (from ``scripts/merkle-vectors.js``) pins the output to the reference library.
 """
 

@@ -7,7 +7,7 @@
 # inference records survive container restarts.
 #
 # Anvil's default mnemonic ("test test ... junk") yields the same accounts as
-# Hardhat, so the existing PRIVATE_KEY in .env (account #0) keeps working.
+# Hardhat, so PRIVATE_KEY (account #0) signs on both nodes.
 #
 #   docker compose up -d anvil      # start (records persist)
 #   docker compose down             # stop  (state already dumped to volume)

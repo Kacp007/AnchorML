@@ -25,7 +25,7 @@ class ReceiptStatusTests(unittest.TestCase):
 
     def test_hexbytes_status_one_succeeds(self):
         # web3.py sometimes stores status as HexBytes(b"\x01"); `!= 1` is True
-        # for that object, which used to mark a mined MetaMask tx as reverted.
+        # for that object, which would mark a mined MetaMask tx as reverted.
         self.assertTrue(receipt_succeeded({"status": HexBytes(b"\x01")}))
         self.assertFalse(receipt_succeeded({"status": HexBytes(b"\x00")}))
 

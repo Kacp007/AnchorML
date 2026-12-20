@@ -44,8 +44,8 @@ _HF_LABELS = {
     "huggingface/causal-lm": "Text generation / causal LM (GPT-2)",
 }
 
-# Sane preset combos so users cannot pick absurd values that overfit or run
-# forever. "Custom" unlocks the individual sliders.
+# Presets with safe values (no runaway epochs or overfitting); "Custom"
+# unlocks the individual sliders.
 _HF_PRESETS = {
     "Fast": {"epochs": 1, "batch_size": 16, "learning_rate": 5e-5},
     "Balanced": {"epochs": 2, "batch_size": 8, "learning_rate": 3e-5},

@@ -133,8 +133,7 @@ def _deployment_from_file(path: Path, profile: NetworkProfile) -> Deployment:
             f"{path.name} has no address for {', '.join(missing)}. Redeploy with "
             f"`{profile.deploy_command}`."
         )
-    # Deployment files written before chainId was recorded only ever existed
-    # for the local node.
+    # A deployment file without chainId was written for the local node.
     chain_id = int(data.get("chainId") or profile.chain_id)
     if chain_id != profile.chain_id:
         raise DeploymentMismatchError(

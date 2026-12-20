@@ -1,5 +1,5 @@
 """
-Reusable Altair charts for the benchmark page.
+Altair charts for the Inspect page.
 
 Altair ships with Streamlit, so no extra dependency is required. Each helper
 returns a chart object that the caller renders with

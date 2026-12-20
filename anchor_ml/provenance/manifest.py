@@ -86,8 +86,7 @@ def manifest_uri(path: Path) -> str:
 
     On a public network the URI must not publish the machine's directory
     layout, so it is a relative ``manifest://<network>/<file>`` pointer. The
-    local network keeps an absolute ``file://`` URI, like records written
-    before this pointer existed.
+    local network uses an absolute ``file://`` URI.
     """
     ctx = Config.CONTEXT
     if ctx.profile.is_public:

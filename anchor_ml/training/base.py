@@ -25,8 +25,8 @@ class TrainingResult:
 
     ``artifact_uri`` points to where the model lives (local path or
     ``repo_id@revision`` on the Hugging Face Hub). ``metrics`` holds all
-    evaluation numbers; ``accuracy`` / ``f1`` are surfaced separately for
-    convenience and backward compatibility.
+    evaluation numbers; ``accuracy`` (stored on chain) and ``f1`` are also
+    fields of their own.
     """
 
     model_path: str

@@ -64,8 +64,8 @@ def load_label_map(model_path: str) -> Dict[int, str]:
 
     Looks for a ``.meta.json`` sibling (sklearn) or a
     ``training_meta.json`` inside the model directory (HF).
-    Falls back to ``{0: "negative", 1: "positive"}`` for
-    backward compatibility with models trained before the refactor.
+    Falls back to ``{0: "negative", 1: "positive"}`` (the IMDb labels)
+    when neither holds a valid map.
     """
     fallback: Dict[int, str] = {0: "negative", 1: "positive"}
     raw = load_training_meta(model_path).get("label_map")

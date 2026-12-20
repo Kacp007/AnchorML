@@ -12,7 +12,7 @@ from anchor_ml.core.context import (
 )
 
 ANVIL_0 = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
-# Account #19 of the public test mnemonic: a dev key the old 3-key list missed.
+# Account #19 of the public test mnemonic: the last of the 20 refused dev keys.
 ANVIL_19 = "0xdf57089febbacf7ba0bc227dafbffa9fc08a93fdc68e1e42411a14efcf23656e"
 FRESH_KEY = "0x" + "11" * 32
 ADDR = {

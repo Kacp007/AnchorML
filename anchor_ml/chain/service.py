@@ -1,5 +1,4 @@
-"""Blockchain Service
-Sends transactions to, and reads state from, the deployed contracts of one
+"""Sends transactions to, and reads state from, the deployed contracts of one
 network context via Web3.py.
 
 Every write is estimated first: a call the node says would revert is refused
@@ -74,7 +73,7 @@ def _is_range_refusal(exc: Exception) -> bool:
 class BlockchainService:
     """Talks to one network's deployed contracts over JSON-RPC."""
 
-    # Public RPC providers cap eth_getLogs ranges; stay well below the caps.
+    # Starting eth_getLogs width in blocks; halved when the RPC refuses it.
     LOG_CHUNK_BLOCKS = 500
     LOG_RETRIES = 3
     LOG_RETRY_BACKOFF_S = 0.5
@@ -307,6 +306,7 @@ class BlockchainService:
         it or before was mined before the prompt, so an identical earlier
         transaction (on Anvil, often in exactly that block) never stands in
         for the one being signed.
+
         Every write to our contracts emits an event, so only transactions that
         logged from the target contract are inspected.
         """
@@ -782,8 +782,7 @@ class BlockchainService:
         """Resolve a new record id from a mined receipt's event log.
 
         The receipt defaults to the last one this service waited for. Falls
-        back to reading the on-chain counter if the log cannot be decoded
-        (keeps behaviour robust across ABI variations).
+        back to reading the on-chain counter if the log cannot be decoded.
         """
         if receipt is None:
             receipt = self._last_receipt

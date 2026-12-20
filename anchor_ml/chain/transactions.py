@@ -52,8 +52,8 @@ def receipt_succeeded(receipt: Any) -> bool:
     """True when a mined receipt has status 1.
 
     web3.py may expose ``status`` as an ``int`` or as ``HexBytes(b'\\x01')``.
-    Comparing the latter to ``1`` is True for inequality, which used to mark
-    successful MetaMask transactions as reverted.
+    The latter compares unequal to ``1``, which would mark successful
+    MetaMask transactions as reverted.
     """
     status = _get(receipt, "status", 0)
     if isinstance(status, (bytes, bytearray)):

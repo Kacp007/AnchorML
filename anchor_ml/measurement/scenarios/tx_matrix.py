@@ -59,7 +59,7 @@ class TxMatrixScenario(Scenario):
     key = "tx_matrix"
     default_repetitions = 50
     metrics = METRICS
-    # The raw file keeps its pre-harness columns: one row per transaction.
+    # One raw row per transaction, in the column layout of earlier tx-matrix results.
     raw_columns = TX_COLUMNS
 
     def __init__(self, bc, *, ops: Sequence[Operation] = OPS, model_id: Optional[int] = None,

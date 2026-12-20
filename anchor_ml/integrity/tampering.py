@@ -1,10 +1,10 @@
 """
-Tampering Simulator
-Demonstrates that blockchain-stored hashes detect model file manipulation.
-All attacks operate on a **copy** of the model file -- the original is never modified.
+Tampering simulator: shows that on-chain hashes detect a modified model file.
+Every attack edits a **copy**; the original is never modified.
 
-Supports both linear models (LogReg, SVM -- coef_/intercept_) and
-tree-based models (Random Forest, Gradient Boosting -- tree structure).
+Weight poisoning and backdoor injection edit sklearn models (linear models
+through ``coef_``/``intercept_``, tree ensembles through their trees, other
+estimators through a generic fallback); bit-flip works on any file.
 """
 
 import logging

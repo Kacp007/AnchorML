@@ -2,8 +2,7 @@
 Shared Streamlit UI helpers.
 
 Centralising these keeps the pages consistent (headers, hash/transaction
-display, node-status banner, validation, error formatting) and removes
-duplicated snippets that previously lived in individual pages.
+display, node-status banner, validation, error formatting).
 """
 
 from __future__ import annotations

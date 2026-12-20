@@ -3,8 +3,7 @@ sklearn text-classification adapter.
 
 A single class handles every supported sklearn classifier; the estimators are
 described declaratively in ``_ESTIMATORS`` and registered under one key each
-(``sklearn/LogisticRegression`` etc.). This replaces the five near-identical
-trainer files that existed before.
+(``sklearn/LogisticRegression`` etc.).
 """
 
 from __future__ import annotations
