@@ -14,7 +14,7 @@ from anchor_ml.core.formatting import format_timestamp
 @click.option("--query", "-q", required=True, help="Question / input text")
 @click.option("--backend", type=click.Choice(["huggingface", "local", "openai"]), default="huggingface")
 @click.option("--hf-model", default="google/flan-t5-small", help="HF Hub model id (huggingface backend)")
-@click.option("--local-model", default="", help="Trained model name/path under models/ (local backend)")
+@click.option("--local-model", default="", help="Trained model in models/<network>/, or a path (local backend)")
 @click.option("--openai-model", default=None, help="OpenAI chat model (openai backend; overrides OPENAI_MODEL)")
 @click.option("--store/--no-store", default=True, help="Store record on blockchain")
 def infer(model_id, query, backend, hf_model, local_model, openai_model, store):
