@@ -7,19 +7,18 @@ import logging
 from pathlib import Path
 from typing import List, Optional
 
+# Importing the backends runs their @register decorators.
+import anchor_ml.inference.huggingface_causal_lm  # noqa: F401
+import anchor_ml.inference.huggingface_clf  # noqa: F401
+import anchor_ml.inference.huggingface_seq2seq  # noqa: F401
+import anchor_ml.inference.openai_backend  # noqa: F401
+import anchor_ml.inference.sklearn_backend  # noqa: F401
 from anchor_ml.core.config import Config
 from anchor_ml.core.hashing import sha256_text
-from anchor_ml.inference.base import InferenceResult, load_task_type
 from anchor_ml.inference import registry as _reg
+from anchor_ml.inference.base import InferenceResult, load_task_type
 
 logger = logging.getLogger(__name__)
-
-# Ensure all backends are imported so decorators run.
-import anchor_ml.inference.sklearn_backend  # noqa: F401
-import anchor_ml.inference.huggingface_seq2seq # noqa: F401
-import anchor_ml.inference.huggingface_clf  # noqa: F401
-import anchor_ml.inference.huggingface_causal_lm  # noqa: F401
-import anchor_ml.inference.openai_backend  # noqa: F401
 
 
 class InferenceService:

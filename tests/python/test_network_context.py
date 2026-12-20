@@ -1,4 +1,5 @@
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -278,9 +279,8 @@ if __name__ == "__main__":
 class ImportTimeTests(unittest.TestCase):
     """Importing the config never pins a process to a bad shell setting."""
 
-    def _run(self, code: str, network: str) -> "subprocess.CompletedProcess":
+    def _run(self, code: str, network: str) -> subprocess.CompletedProcess:
         import os
-        import subprocess
 
         env = {**os.environ, "ANCHOR_ML_NETWORK": network}
         return subprocess.run(
