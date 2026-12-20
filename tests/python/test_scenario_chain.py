@@ -5,16 +5,11 @@ from unittest.mock import MagicMock
 from anchor_ml.chain import BlockchainService
 from anchor_ml.core.networks import PROFILES
 from fake_chain import FakeProject, FakeProvider, fake_web3, receipt, rpc_error
-from anchor_ml.measurement.chain import (
-    FinalityTracker,
-    PlannedCall,
-    TxMeasurement,
-    TxProbe,
-    check_inference_store,
-    describe_network,
-    preflight,
-    rpc_host,
-)
+from anchor_ml.measurement.environment import describe_network, rpc_host
+from anchor_ml.measurement.finality import FinalityTracker
+from anchor_ml.measurement.preflight import check_inference_store, PlannedCall, preflight
+from anchor_ml.measurement.probe import TxProbe
+from anchor_ml.measurement.transactions import TxMeasurement
 
 
 def _m(op="register", warmup=False, status="success", **kw):

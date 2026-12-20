@@ -8,7 +8,7 @@ from anchor_ml.chain import BlockchainService
 from anchor_ml.core.csvio import read_csv
 from fake_chain import FakeBatchStore, FakeProject, FakeProvider, fake_web3
 from anchor_ml.measurement.scenarios.batched import PUBLIC_CHAIN_CHECKS, BatchedScenario, chain_sample
-from anchor_ml.measurement.chain import FinalityTracker
+from anchor_ml.measurement.finality import FinalityTracker
 from anchor_ml.measurement.registry import ScenarioOptions, load
 from anchor_ml.measurement.runner import Runner
 

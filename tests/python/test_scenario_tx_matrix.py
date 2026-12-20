@@ -7,7 +7,7 @@ from hexbytes import HexBytes
 from anchor_ml.chain import BlockchainService
 from anchor_ml.core.csvio import read_csv
 from fake_chain import FakeProject, FakeProvider, fake_web3, receipt, rpc_error
-from anchor_ml.measurement.chain import TX_COLUMNS
+from anchor_ml.measurement.transactions import TX_COLUMNS
 from anchor_ml.measurement.runner import SUMMARY_COLUMNS, Runner
 from anchor_ml.measurement.scenarios.tx_matrix import Operation, TxMatrixScenario
 

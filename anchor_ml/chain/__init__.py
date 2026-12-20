@@ -4,12 +4,10 @@
 ``ContractCall``; ``wallet`` resolves browser-wallet transactions.
 """
 
-from anchor_ml.chain.service import (
-    AuditRecord,
-    BlockchainService,
+from anchor_ml.chain.records import AuditRecord, BatchRecord, ChainEvents, InferenceRecord, ModelRecord
+from anchor_ml.chain.service import BlockchainService
+from anchor_ml.chain.transactions import (
     ContractCall,
-    InferenceRecord,
-    ModelRecord,
     ReceiptTimeout,
     TransactionWouldRevert,
     TxReceiptInfo,
@@ -22,6 +20,8 @@ from anchor_ml.chain.service import (
 
 __all__ = [
     "AuditRecord",
+    "BatchRecord",
+    "ChainEvents",
     "BlockchainService",
     "ContractCall",
     "InferenceRecord",

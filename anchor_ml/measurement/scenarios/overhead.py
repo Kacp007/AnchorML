@@ -36,7 +36,9 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from anchor_ml.core.hashing import canonical_json, sha256_directory, sha256_file, sha256_json, sha256_text
-from anchor_ml.measurement.chain import PlannedCall, TxProbe, random_hash
+from anchor_ml.measurement.preflight import PlannedCall
+from anchor_ml.measurement.probe import TxProbe
+from anchor_ml.measurement.synthetic import random_hash
 from anchor_ml.measurement.registry import ScenarioOptions, register
 from anchor_ml.measurement.runner import (
     CELL_COLUMNS,

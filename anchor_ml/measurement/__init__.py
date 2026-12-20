@@ -1,7 +1,11 @@
 """
 The measurement harness and its scenarios.
 
-* ``chain``: transaction probe, finality tracking, network description, preflight;
+* ``probe`` and ``transactions``: send one transaction and measure it;
+* ``finality``: background tracking of ``safe`` and ``finalized``;
+* ``environment``: the network description in every summary row;
+* ``preflight``: chain, role and balance checks, cost estimate;
+* ``synthetic``: random record hashes and the setup model;
 * ``runner``: cells, repetitions, seeded interleaving, summary and CSV output;
 * ``registry``: scenarios runnable by key (``anchor-ml measure``);
 * ``console``: the command-line flow of a measurement run;

@@ -90,7 +90,7 @@ def main(argv=None) -> int:
     from anchor_ml.chain import BlockchainService
     from anchor_ml.core.config import activate_network, install_log_redaction
     from anchor_ml.core.context import DeploymentError
-    from anchor_ml.measurement.chain import check_inference_store
+    from anchor_ml.measurement.preflight import check_inference_store
     from anchor_ml.measurement.console import execute, runner_options
     from anchor_ml.measurement.registry import SCENARIOS, ScenarioOptions
     from anchor_ml.measurement.runner import Runner
