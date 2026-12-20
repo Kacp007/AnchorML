@@ -28,7 +28,7 @@ x-foundry-image: &foundry-image ghcr.io/foundry-rs/foundry@sha256:8347b728d5d393
 services:
   anvil:
     image: *foundry-image
-    container_name: ai-audit-anvil
+    container_name: anchor-ml-anvil
     # The image entrypoint is ``/bin/sh -c``; a YAML command *list* only passes
     # the first token ("anvil") to ``-c``, so flags like ``--host 0.0.0.0`` are
     # ignored and Anvil binds to 127.0.0.1 inside the container (host RPC fails).
@@ -63,7 +63,7 @@ services:
 
   anvil-bench:
     image: *foundry-image
-    container_name: ai-audit-anvil-bench
+    container_name: anchor-ml-anvil-bench
     # Same entrypoint override as `anvil` (see above).
     entrypoint: ["anvil"]
     command:
@@ -89,4 +89,4 @@ services:
 
 volumes:
   chain-data:
-    name: ai-audit-chain-data
+    name: anchor-ml-chain-data

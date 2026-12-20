@@ -21,8 +21,8 @@ from eth_account.messages import encode_defunct
 from streamlit_browser_web3 import WalletHandler, wallet_get
 from web3 import Web3
 
-from core.config import Config
-from core.wallet import WalletIdentity, resolve_wallet_transaction
+from anchor_ml.core.config import Config
+from anchor_ml.chain.wallet import WalletIdentity, resolve_wallet_transaction
 
 
 _AUTH_KEY = "wallet_auth"
@@ -79,7 +79,7 @@ def _new_challenge(address: str) -> dict[str, Any]:
     message = (
         f"{Config.SIWE_DOMAIN} wants you to sign in with your Ethereum account:\n"
         f"{address}\n\n"
-        "Sign in to AI Audit. This request does not send a transaction or cost gas.\n\n"
+        "Sign in to anchor-ml. This request does not send a transaction or cost gas.\n\n"
         f"URI: {Config.SIWE_URI}\n"
         "Version: 1\n"
         f"Chain ID: {Config.CHAIN_ID}\n"
@@ -191,7 +191,7 @@ def _render_login(handler: WalletHandler) -> Optional[AuthContext]:
         return None
 
     if handler.status != "connected":
-        st.title("AI Audit")
+        st.title("anchor-ml")
         st.write("Connect a wallet to access the audit system.")
         if st.button("Connect MetaMask", type="primary", disabled=handler.busy):
             handler.connect()
@@ -202,7 +202,7 @@ def _render_login(handler: WalletHandler) -> Optional[AuthContext]:
     address = Web3.to_checksum_address(handler.accounts[0])
     if handler.chain_id != Config.CHAIN_ID:
         _clear_auth()
-        st.title("AI Audit")
+        st.title("anchor-ml")
         st.warning(
             f"Switch MetaMask to {Config.PROFILE.display_name} (chain ID "
             f"{Config.CHAIN_ID}). Current chain: {handler.chain_id or 'unknown'}."
@@ -225,7 +225,7 @@ def _render_login(handler: WalletHandler) -> Optional[AuthContext]:
             auth = None
 
     if not auth:
-        st.title("AI Audit")
+        st.title("anchor-ml")
         st.write(f"Connected wallet: `{address}`")
         st.caption(
             "Sign a standard EIP-4361 message to prove control of this address. "
@@ -333,7 +333,7 @@ def _hex_quantity(value: Any) -> str:
 
 
 def _to_hex_data(value: Any) -> str:
-    from core.blockchain import canonical_calldata
+    from anchor_ml.chain import canonical_calldata
 
     return canonical_calldata(value)
 

@@ -103,10 +103,10 @@ async function deployContract(ethers, name, args) {
 
 async function main() {
   // Same precedence as the Python entry points: --network, else
-  // AI_AUDIT_NETWORK (process env, then .env, loaded by hardhat.config.js
+  // ANCHOR_ML_NETWORK (process env, then .env, loaded by hardhat.config.js
   // without overriding the env), else the in-process chain. Pass
   // `--network hardhat` for an in-process smoke run.
-  const requested = hre.globalOptions?.network ?? (process.env.AI_AUDIT_NETWORK || undefined);
+  const requested = hre.globalOptions?.network ?? (process.env.ANCHOR_ML_NETWORK || undefined);
   const params = requested ? { network: requested } : undefined;
   // getOrCreate() replaces the deprecated connect() in newer Hardhat 3 releases.
   const connection = hre.network.getOrCreate

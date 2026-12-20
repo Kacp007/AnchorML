@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Run one measurement scenario on one network and write CSV.
 
-Every scenario runs on the shared harness (``backend/scenarios``): its cells
+Every scenario runs on the shared harness (``anchor_ml/measurement``): its cells
 are visited once per repetition in a seeded random order, and the summary
 holds mean ± SD, median and P95 per (cell, metric) next to a description of
 the network. ``--seed`` reproduces a run's order; the seed is in every row.
 
 The network is resolved like everywhere else: ``--network``, else
-``AI_AUDIT_NETWORK``, else ``.env``, else ``localhost``. Measure locally on
+``ANCHOR_ML_NETWORK``, else ``.env``, else ``localhost``. Measure locally on
 the clean ``bench`` node, never on the app's persistent ``localhost``::
 
     docker compose up -d anvil-bench
@@ -35,9 +35,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-BACKEND = ROOT / "backend"
-if str(BACKEND) not in sys.path:
-    sys.path.insert(0, str(BACKEND))
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 
 def _int_list(text: str):
@@ -51,9 +50,9 @@ def _int_list(text: str):
 
 
 def parse_args(argv=None) -> argparse.Namespace:
-    from core.networks import PROFILES
-    from scenarios.console import add_run_arguments
-    from scenarios.registry import load
+    from anchor_ml.core.networks import PROFILES
+    from anchor_ml.measurement.console import add_run_arguments
+    from anchor_ml.measurement.registry import load
 
     scenarios = load()
     p = argparse.ArgumentParser(
@@ -64,7 +63,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     )
     p.add_argument("--scenario", required=True, choices=sorted(scenarios))
     p.add_argument("--network", choices=list(PROFILES), default=None,
-                   help="chain to measure (default: AI_AUDIT_NETWORK, else localhost)")
+                   help="chain to measure (default: ANCHOR_ML_NETWORK, else localhost)")
     p.add_argument("--reps", type=int, default=None,
                    help="repetitions of every cell (default: the scenario's)")
     p.add_argument("--k", type=_int_list, default=None,
@@ -88,13 +87,13 @@ def main(argv=None) -> int:
             pass
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
 
-    from core.blockchain import BlockchainService
-    from core.config import activate_network, install_log_redaction
-    from core.context import DeploymentError
-    from scenarios.chain import check_inference_store
-    from scenarios.console import execute, runner_options
-    from scenarios.registry import SCENARIOS, ScenarioOptions
-    from scenarios.runner import Runner
+    from anchor_ml.chain import BlockchainService
+    from anchor_ml.core.config import activate_network, install_log_redaction
+    from anchor_ml.core.context import DeploymentError
+    from anchor_ml.measurement.chain import check_inference_store
+    from anchor_ml.measurement.console import execute, runner_options
+    from anchor_ml.measurement.registry import SCENARIOS, ScenarioOptions
+    from anchor_ml.measurement.runner import Runner
 
     install_log_redaction()
     ctx = activate_network(args.network)

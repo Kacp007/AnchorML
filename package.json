@@ -1,7 +1,7 @@
 {
-  "name": "ai-audit-blockchain",
-  "version": "1.0.0",
-  "description": "AI Auditing on Blockchain - Smart Contracts",
+  "name": "anchor-ml",
+  "version": "2.0.0",
+  "description": "anchor-ml: blockchain-anchored audit trail for ML models (contracts and deploy scripts)",
   "main": "index.js",
   "engines": {
     "node": ">=22.12.0"

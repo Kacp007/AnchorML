@@ -1,10 +1,10 @@
 """Blockchain -- scrollable visualisation of the actual block chain + records."""
 
-import bootstrap  # noqa: F401  -- sets sys.path (backend + frontend)
+import bootstrap  # noqa: F401  -- sets sys.path (anchor_ml + frontend)
 
 import streamlit as st
 
-from core.config import Config
+from anchor_ml.core.config import Config
 
 from components.ui import (
     copyable_fields,

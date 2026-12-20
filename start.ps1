@@ -1,5 +1,5 @@
 # ============================================================
-#  AI Audit System - full startup script
+#  anchor-ml - full startup script
 #  Usage:  .\start.ps1
 #          .\start.ps1 -Network baseSepolia
 #  Flags:  -SkipTests   skip contract tests
@@ -7,10 +7,10 @@
 #          -Network     a key of networks.json: localhost (Anvil in Docker),
 #                       bench (ephemeral measurement Anvil in Docker),
 #                       baseSepolia (public L2 testnet; see
-#                       README.md). Omitted: AI_AUDIT_NETWORK from the
+#                       README.md). Omitted: ANCHOR_ML_NETWORK from the
 #                       environment, else from .env, else localhost (the same
 #                       precedence as the Python entry points).
-#  The network applies to this run only: the shell's AI_AUDIT_NETWORK is
+#  The network applies to this run only: the shell's ANCHOR_ML_NETWORK is
 #  restored on exit.
 # ============================================================
 param(
@@ -24,10 +24,10 @@ $Root = $PSScriptRoot
 
 # networks.json is the single network definition (shared with Hardhat and the
 # Python backend), so the accepted names come from it rather than a fixed list.
-if (-not $Network) { $Network = $env:AI_AUDIT_NETWORK }
+if (-not $Network) { $Network = $env:ANCHOR_ML_NETWORK }
 $EnvFile = Join-Path $Root ".env"
 if (-not $Network -and (Test-Path $EnvFile)) {
-    $line = Select-String -Path $EnvFile -Pattern '^\s*AI_AUDIT_NETWORK\s*=\s*(.*?)\s*$' | Select-Object -Last 1
+    $line = Select-String -Path $EnvFile -Pattern '^\s*ANCHOR_ML_NETWORK\s*=\s*(.*?)\s*$' | Select-Object -Last 1
     if ($line) { $Network = $line.Matches[0].Groups[1].Value.Trim('"', "'") }
 }
 if (-not $Network) { $Network = "localhost" }
@@ -63,7 +63,7 @@ function Wait-Rpc {
     return $false
 }
 
-$PrevNetwork = $env:AI_AUDIT_NETWORK
+$PrevNetwork = $env:ANCHOR_ML_NETWORK
 Push-Location $Root
 try {
 
@@ -95,7 +95,7 @@ if (-not $SkipTests) {
 
 # The Python backend and frontend pick the chain from this variable; the
 # finally block below restores the shell's previous value.
-$env:AI_AUDIT_NETWORK = $Network
+$env:ANCHOR_ML_NETWORK = $Network
 
 # --- 3. start the local Anvil node (Docker) ----------------------------------
 # networks.json names the compose service of each local network: `anvil`
@@ -171,9 +171,9 @@ streamlit run (Join-Path $Root "frontend\app.py")
     # Leave the shell as it was: later commands must not be pinned to this
     # run's network.
     if ($null -eq $PrevNetwork) {
-        Remove-Item Env:AI_AUDIT_NETWORK -ErrorAction SilentlyContinue
+        Remove-Item Env:ANCHOR_ML_NETWORK -ErrorAction SilentlyContinue
     } else {
-        $env:AI_AUDIT_NETWORK = $PrevNetwork
+        $env:ANCHOR_ML_NETWORK = $PrevNetwork
     }
     Pop-Location
 }

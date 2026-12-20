@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Train and register the thesis evaluation matrix via the project CLI.
 
-Each row is a single blocking ``cli.py train`` call: the next job starts
+Each row is a single blocking ``anchor-ml train`` call: the next job starts
 only after training, hashing, provenance, and ``registerModel`` have
 finished. Registration uses the operator key of the selected network (no
 MetaMask): ``PRIVATE_KEY`` locally, ``TESTNET_PRIVATE_KEY`` on a testnet.
 
 The network is resolved like everywhere else (``--network``, else
-``AI_AUDIT_NETWORK`` from the environment, else ``.env``, else localhost) and
+``ANCHOR_ML_NETWORK`` from the environment, else ``.env``, else localhost) and
 passed explicitly to every CLI call. It needs a reachable node and a
 deployment for that network (``.\\start.ps1`` or ``npm run deploy:base-sepolia``).
 
@@ -41,13 +41,11 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 ROOT = Path(__file__).resolve().parents[1]
-BACKEND = ROOT / "backend"
-CLI = BACKEND / "cli.py"
 # Network-less progress file written before results were namespaced.
 LEGACY_PROGRESS_FILE = "training_matrix.json"
 
-if str(BACKEND) not in sys.path:
-    sys.path.insert(0, str(BACKEND))
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 # Sklearn + one C-contrast, then Hugging Face (Fast, small samples).
 MATRIX: List[Dict[str, Any]] = [
@@ -192,7 +190,7 @@ _REGISTERED = re.compile(
 def _cli_env() -> Dict[str, str]:
     env = os.environ.copy()
     previous = env.get("PYTHONPATH", "")
-    env["PYTHONPATH"] = str(BACKEND) + (os.pathsep + previous if previous else "")
+    env["PYTHONPATH"] = str(ROOT) + (os.pathsep + previous if previous else "")
     env["PYTHONUNBUFFERED"] = "1"
     return env
 
@@ -250,7 +248,7 @@ _NETWORK: Optional[str] = None  # set once in main(); passed to every CLI call
 
 
 def _cli_command(args: Sequence[str]) -> List[str]:
-    return [sys.executable, str(CLI), "--network", str(_NETWORK), *args]
+    return [sys.executable, "-m", "anchor_ml", "--network", str(_NETWORK), *args]
 
 
 def _format_cli(args: Sequence[str]) -> str:
@@ -275,7 +273,7 @@ def _listed_models() -> Dict[str, int]:
 
 def _attach_persisted_metrics(record: Dict[str, Any]) -> Dict[str, Any]:
     """Copy training time and registerModel gas from the telemetry sidecar."""
-    from training.benchmark import read_training_telemetry
+    from anchor_ml.training.telemetry import read_training_telemetry
 
     model_hash = record.get("model_hash")
     if not model_hash:
@@ -398,16 +396,16 @@ def _print_summary_table(payload: Dict[str, Any]) -> None:
 
 
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
-    from core.networks import PROFILES
+    from anchor_ml.core.networks import PROFILES
 
     parser = argparse.ArgumentParser(
-        description="Train and register the evaluation matrix through backend/cli.py",
+        description="Train and register the evaluation matrix through the anchor-ml CLI",
     )
     parser.add_argument(
         "--network",
         choices=list(PROFILES),
         default=None,
-        help="Chain to register on (default: AI_AUDIT_NETWORK, else localhost).",
+        help="Chain to register on (default: ANCHOR_ML_NETWORK, else localhost).",
     )
     parser.add_argument(
         "--only",
@@ -446,8 +444,8 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     global _NETWORK
-    from core.config import activate_network
-    from training import matrix_report
+    from anchor_ml.core.config import activate_network
+    from anchor_ml.training import matrix_report
 
     args = parse_args(argv)
     ctx = activate_network(args.network)

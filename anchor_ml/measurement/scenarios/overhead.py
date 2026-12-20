@@ -1,0 +1,262 @@
+"""
+Scenario XIV, differential overhead: what auditing adds to one inference.
+
+For one model artifact and one fixed query, four cumulative variants of the
+inference pipeline, each executed in full:
+
+* V0: inference only (``InferenceService.infer``, the app's local path,
+  including whatever model loading its backend does on every call);
+* V1: V0 + SHA-256 of the query and of the answer;
+* V2: V1 + ``storeRecord`` through ``store_inference``, up to the receipt;
+* V3: V2 + ``recordAudit`` with the payload of the app's automatic audit
+  (``canonical_json(report)``, score 100, ``sha256_json(report)``, passed).
+  The report's details (tx hash, both hashes) have a fixed length, so the
+  audit's calldata size never changes; its gas varies only by the 12 gas a
+  zero byte of the report hash saves.
+
+Every repetition runs all four in an order drawn from its ``random.Random``
+(kept in ``variant_order``), and the overhead of each step is a paired
+difference within the repetition: ``d_hash_ms`` = V1 - V0, ``d_store_ms`` =
+V2 - V1, ``d_audit_ms`` = V3 - V2. Pairing removes the drift between
+repetitions (caches, node load) from the differences. Each step is also
+timed where it runs (unit level: ``hash_ms``, ``store_ms``, ``audit_ms``),
+because a microsecond step cannot be resolved as a difference of two
+inference times.
+
+One run measures one artifact (the cell's subject); ``run_scenarios.py``
+runs the scenario once per ``--artifact``. Setup registers the artifact
+with its real hash; the warm-up is three full V3 pipelines.
+"""
+
+from __future__ import annotations
+
+import random
+import time
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+
+from anchor_ml.core.hashing import canonical_json, sha256_directory, sha256_file, sha256_json, sha256_text
+from anchor_ml.measurement.chain import PlannedCall, TxProbe, random_hash
+from anchor_ml.measurement.registry import ScenarioOptions, register
+from anchor_ml.measurement.runner import (
+    CELL_COLUMNS,
+    REPETITION,
+    Cell,
+    Metric,
+    RepetitionResult,
+    Scenario,
+    new_run_id,
+)
+
+PARAM = "pipeline"
+VARIANTS = (0, 1, 2, 3)
+QUERY = ("A quiet, beautifully acted film with a clever script; "
+         "I would happily watch it again.")
+DEFAULT_ARTIFACTS = (
+    "models/matrix_logreg_s2000_v1.0.0.joblib",
+    "models/matrix_distilbert_s400_v1.0.0",
+)
+AUDIT_TYPE = "inference"
+WARMUP_PIPELINES = 3
+
+UNIT_COLUMNS = ["variant", "order", "answer", "total_ms", "infer_ms", "hash_ms",
+                "store_ms", "audit_ms", "send_ms", "store_tx", "store_gas",
+                "audit_tx", "audit_gas"]
+
+
+def resolve_artifact(path: Path, root: Path) -> Path:
+    """*path* as given, or relative to the repository root; must exist."""
+    path = Path(path)
+    resolved = path if path.is_absolute() else root / path
+    if not (resolved.is_file() or resolved.is_dir()):
+        raise FileNotFoundError(f"Model artifact not found: {resolved}")
+    return resolved
+
+
+def artifact_hash(path: Path) -> str:
+    """The artifact hash the app registers: a file, or a canonical model folder."""
+    if path.is_dir():
+        return sha256_directory(path, canonical_artifact=True)
+    return sha256_file(path)
+
+
+def audit_report(model_id: int, tx_hash: str, input_hash: str, output_hash: str) -> Dict[str, Any]:
+    """The report of the app's automatic audit of an inference record."""
+    return {
+        "operation": AUDIT_TYPE,
+        "model_id": int(model_id),
+        "passed": True,
+        "details": {"tx_hash": tx_hash, "input_hash": input_hash, "output_hash": output_hash},
+    }
+
+
+def _ms(start: float, end: float) -> float:
+    # Nanosecond resolution: the hashing step takes microseconds.
+    return round((end - start) * 1000, 6)
+
+
+class OverheadScenario(Scenario):
+    key = "overhead"
+    default_repetitions = 30
+    warmup_runs = WARMUP_PIPELINES
+    metrics = (
+        Metric("v0_ms", "ms", level=REPETITION, digits=2,
+               note=lambda reps: "app's local inference path, model loading included"),
+        Metric("v1_ms", "ms", level=REPETITION, digits=2),
+        Metric("v2_ms", "ms", level=REPETITION, digits=2),
+        Metric("v3_ms", "ms", level=REPETITION, digits=2),
+        Metric("d_hash_ms", "ms", level=REPETITION, digits=3, note=lambda reps: "V1 - V0"),
+        Metric("d_store_ms", "ms", level=REPETITION, digits=3, note=lambda reps: "V2 - V1"),
+        Metric("d_audit_ms", "ms", level=REPETITION, digits=3, note=lambda reps: "V3 - V2"),
+        Metric("v2_send_ms", "ms", level=REPETITION, digits=2,
+               note=lambda reps: "V2 until storeRecord is submitted"),
+        Metric("store_gas", "gas", level=REPETITION, digits=0),
+        Metric("audit_gas", "gas", level=REPETITION, digits=0),
+        # The steps themselves, timed inside every variant that runs them.
+        # Hashing takes microseconds, below what V1 - V0 can resolve next to
+        # the inference's own spread.
+        Metric("hash_ms", "ms", digits=4, note=lambda units: "hashing step in V1-V3"),
+        Metric("store_ms", "ms", digits=2, note=lambda units: "storeRecord step in V2-V3"),
+        Metric("audit_ms", "ms", digits=2, note=lambda units: "recordAudit step in V3"),
+    )
+    raw_columns = CELL_COLUMNS + ["warmup"] + UNIT_COLUMNS
+    repetition_columns = ("variant_order", "answer", "model_id", "artifact_sha256")
+
+    def __init__(self, bc, *, artifact: Path, model_id: Optional[int] = None,
+                 run_id: Optional[str] = None, inference=None):
+        super().__init__(run_id)
+        self.bc = bc
+        self.artifact = resolve_artifact(artifact, bc.ctx.root)
+        self.subject = self.artifact.name
+        self.model_id = model_id
+        self.artifact_sha256 = ""
+        if inference is None:
+            from anchor_ml.inference import InferenceService
+            inference = InferenceService()
+        self.inference = inference
+
+    def cells(self) -> List[Cell]:
+        return [Cell(PARAM, 1, self.subject)]
+
+    # -- cost estimate and setup ---------------------------------------
+
+    def _register_fields(self, model_hash: str) -> Dict[str, Any]:
+        return dict(
+            model_name=f"overhead-{self.subject}",
+            model_version=self.run_id,
+            model_hash=model_hash,
+            training_params='{"benchmark":"overhead"}',
+            model_type="benchmark",
+            description="Differential overhead scenario: the measured artifact.",
+        )
+
+    def planned_calls(self, repetitions: int) -> List[PlannedCall]:
+        pipelines = repetitions + self.warmup_runs
+        model_id = self.model_id or 1
+        sample_in, sample_out = sha256_text(QUERY), sha256_text("positive")
+        store = self.bc.store_inference_call(model_id, sample_in, sample_out)
+        report = audit_report(model_id, random_hash(), sample_in, sample_out)
+        audit = self.bc.record_audit_call(
+            model_id=model_id, audit_type=AUDIT_TYPE, result=canonical_json(report),
+            score=100, report_hash=sha256_json(report), is_passed=True)
+        planned = [
+            # V2 and V3 each anchor the record; warm-up pipelines are V3.
+            PlannedCall("storeRecord", store, 2 * repetitions + self.warmup_runs),
+            PlannedCall("recordAudit", audit, pipelines),
+        ]
+        if self.model_id is None:
+            call = self.bc.register_model_call(**self._register_fields(random_hash()))
+            planned.append(PlannedCall("registerModel", call, 1))
+        return planned
+
+    def setup(self, probe: TxProbe, log: Callable[[str], None]) -> None:
+        log(f"Hashing {self.artifact}...")
+        self.artifact_sha256 = artifact_hash(self.artifact)
+        log(f"  sha256 {self.artifact_sha256}")
+        if self.model_id is None:
+            log("Registering the artifact...")
+            result = self.bc.register_model(**self._register_fields(self.artifact_sha256))
+            self.model_id = int(result["model_id"])
+            log(f"  model id {self.model_id} (tx {result['tx_hash']})")
+
+    def warmup(self, probe: TxProbe, log: Callable[[str], None]) -> List[Tuple[Optional[Cell], Any]]:
+        cell = self.cells()[0]
+        return [(cell, self.execute(3, order=i)) for i in range(self.warmup_runs)]
+
+    # -- one pipeline --------------------------------------------------
+
+    def execute(self, variant: int, *, order: int = 0) -> Dict[str, Any]:
+        """Run variant *variant* (0-3) once; its timings as a unit row.
+
+        Only the pipeline runs between the clock reads; the row is built
+        afterwards.
+        """
+        t0 = time.perf_counter()
+        answer = self.inference.infer(QUERY, backend="local",
+                                      local_model_path=str(self.artifact))
+        t_infer = end = time.perf_counter()
+        if variant >= 1:
+            input_hash = sha256_text(QUERY)
+            output_hash = sha256_text(answer)
+            t_hash = end = time.perf_counter()
+        if variant >= 2:
+            stored = self.bc.store_inference(self.model_id, input_hash, output_hash)
+            t_store = end = time.perf_counter()
+        if variant >= 3:
+            report = audit_report(self.model_id, stored["tx_hash"], input_hash, output_hash)
+            audited = self.bc.record_audit(
+                model_id=self.model_id, audit_type=AUDIT_TYPE, result=canonical_json(report),
+                score=100, report_hash=sha256_json(report), is_passed=True)
+            end = time.perf_counter()
+
+        row: Dict[str, Any] = {"variant": f"V{variant}", "order": order, "answer": answer,
+                               "infer_ms": _ms(t0, t_infer), "total_ms": _ms(t0, end)}
+        if variant >= 1:
+            row["hash_ms"] = _ms(t_infer, t_hash)
+        if variant >= 2:
+            info = stored["receipt"]
+            row.update(store_ms=_ms(t_hash, t_store), store_tx=stored["tx_hash"],
+                       store_gas=info.gas_used,
+                       # Up to eth_sendRawTransaction returning (the ABI
+                       # encoding of the call, microseconds, is not included).
+                       send_ms=round(_ms(t0, t_hash) + info.sign_ms + info.submit_ms, 6))
+        if variant >= 3:
+            row.update(audit_ms=_ms(t_store, end), audit_tx=audited["tx_hash"],
+                       audit_gas=audited["receipt"].gas_used)
+        return row
+
+    def run_repetition(self, probe: TxProbe, cell: Cell, repetition: int,
+                       rng: random.Random) -> RepetitionResult:
+        order = rng.sample(VARIANTS, len(VARIANTS))
+        rows = {variant: self.execute(variant, order=i) for i, variant in enumerate(order)}
+        v = {variant: rows[variant]["total_ms"] for variant in VARIANTS}
+        answers = sorted({row["answer"] for row in rows.values()})
+        return RepetitionResult(
+            metrics={
+                "v0_ms": v[0], "v1_ms": v[1], "v2_ms": v[2], "v3_ms": v[3],
+                "d_hash_ms": v[1] - v[0],
+                "d_store_ms": v[2] - v[1],
+                "d_audit_ms": v[3] - v[2],
+                "v2_send_ms": rows[2]["send_ms"],
+                "store_gas": rows[2]["store_gas"],
+                "audit_gas": rows[3]["audit_gas"],
+            },
+            units=[rows[variant] for variant in order],
+            info={"variant_order": ",".join(f"V{variant}" for variant in order),
+                  "answer": "|".join(answers), "model_id": self.model_id,
+                  "artifact_sha256": self.artifact_sha256},
+            log=" ".join(f"V{variant} {v[variant]:.1f}" for variant in VARIANTS) + " ms",
+        )
+
+
+@register("overhead", "XIV: audit variants V0-V3 of one inference, once per --artifact")
+def build(bc, options: ScenarioOptions) -> List[OverheadScenario]:
+    artifacts: Sequence[Path] = options.artifacts or [Path(p) for p in DEFAULT_ARTIFACTS]
+    if options.model_id is not None and len(artifacts) > 1:
+        raise ValueError("--model-id names one registered artifact; give one --artifact")
+    base = options.run_id or new_run_id()
+    return [
+        OverheadScenario(bc, artifact=artifact, model_id=options.model_id,
+                         run_id=base if len(artifacts) == 1 else f"{base}-{i + 1}")
+        for i, artifact in enumerate(artifacts)
+    ]

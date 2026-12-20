@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional
 
 import streamlit as st
 
-from benchmark import read_latest_general_benchmark
+from anchor_ml.benchmark import read_latest_general_benchmark
 from components.audit import queue_automatic_audit, render_automatic_audit_status
 from components import charts
 from components.ui import (
@@ -28,18 +28,18 @@ from components.ui import (
     section,
     short_hash,
 )
-from core.config import Config
-from core.hashing import normalize_hash, sha256_text
-from inference import InferenceService
-from provenance.manifest import manifest_matches_hash, read_manifest
-from tampering import TamperingSimulator
-from training.benchmark import read_training_telemetry
-from training.params_store import (
+from anchor_ml.core.config import Config
+from anchor_ml.core.hashing import normalize_hash, sha256_text
+from anchor_ml.inference import InferenceService
+from anchor_ml.provenance.manifest import manifest_matches_hash, read_manifest
+from anchor_ml.integrity.tampering import TamperingSimulator
+from anchor_ml.training.telemetry import read_training_telemetry
+from anchor_ml.training.params_store import (
     diff_params,
     parse_onchain_params,
     read_params_snapshot,
 )
-from verification import recompute_artifact_hash
+from anchor_ml.integrity.verification import recompute_artifact_hash
 
 _SECTIONS = ["Overview", "Integrity", "Inferences", "Tampering"]
 _INFERENCE_RESULT = "inspect_result_inference"

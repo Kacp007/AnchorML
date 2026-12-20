@@ -1,16 +1,16 @@
 """Benchmarks -- synthetic measurements of hashing, chain, and inference."""
 
-import bootstrap  # noqa: F401  -- sets sys.path (backend + frontend)
+import bootstrap  # noqa: F401  -- sets sys.path (anchor_ml + frontend)
 
 import streamlit as st
 
-from benchmark import (
+from anchor_ml.benchmark import (
     Benchmark,
     capture_hardware,
     write_general_benchmark_results,
 )
-from core.config import Config
-from inference import InferenceService
+from anchor_ml.core.config import Config
+from anchor_ml.inference import InferenceService
 from components import charts
 from components.ui import (
     friendly_error,

@@ -2,14 +2,14 @@
 
 import json
 from datetime import datetime
-import bootstrap  # noqa: F401  -- sets sys.path (backend + frontend)
+import bootstrap  # noqa: F401  -- sets sys.path (anchor_ml + frontend)
 
 import streamlit as st
 
-from core.config import Config
-from training import TrainingService, get_trainer_class, list_trainers
-from training.benchmark import update_registration_telemetry
-from training.params_store import attach_registration
+from anchor_ml.core.config import Config
+from anchor_ml.training import TrainingService, get_trainer_class, list_trainers
+from anchor_ml.training.telemetry import update_registration_telemetry
+from anchor_ml.training.params_store import attach_registration
 from components.ui import (
     dataset_columns,
     explorer_link_md,

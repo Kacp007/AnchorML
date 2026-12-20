@@ -1,4 +1,4 @@
-# AI Audit System
+# anchor-ml
 
 Prototyp systemu audytu modeli AI połączony z blockchainem Ethereum.
 System umożliwia trening i rejestrację modeli, wykonywanie inferencji,
@@ -26,10 +26,10 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 
 # Wariant CPU:
-pip install -r backend\requirements-cpu.txt
+pip install -r requirements-cpu.txt
 
 # Alternatywnie wariant NVIDIA CUDA:
-# pip install -r backend\requirements-gpu.txt
+# pip install -r requirements-gpu.txt
 
 Copy-Item .env.example .env
 ```
@@ -80,7 +80,7 @@ docker compose down -v
 Po otwarciu aplikacji:
 
 1. kliknij **Connect MetaMask**;
-2. użyj **Switch to AI Audit Anvil** (na testnecie: **Switch to Base Sepolia**);
+2. użyj **Switch to anchor-ml Anvil** (na testnecie: **Switch to Base Sepolia**);
 3. podpisz komunikat logowania;
 4. zatwierdzaj transakcje zapisu w MetaMask.
 
@@ -105,7 +105,7 @@ ich w publicznych sieciach ani przesyłać na nie prawdziwych środków.
 
 Lokalny Anvil i testnety działają obok siebie. Sieć wybiera (pierwsze
 trafienie wygrywa): flaga `--network` (CLI, skrypty pomiarowe) lub
-`-Network` (`start.ps1`), zmienna `AI_AUDIT_NETWORK` w środowisku procesu,
+`-Network` (`start.ps1`), zmienna `ANCHOR_ML_NETWORK` w środowisku procesu,
 ta sama zmienna w `.env`, a na końcu domyślnie `localhost`. Definicje sieci
 (chain id, warstwa, explorer, publiczny RPC dla MetaMask, finalność) są
 w jednym pliku `networks.json`, wspólnym dla Hardhata, skryptu deploy,
@@ -148,7 +148,7 @@ npm run deploy:base-sepolia
 Skrypt deploy sprawdza chain id RPC względem `networks.json` i przerywa, jeśli
 saldo jest niższe od szacowanego kosztu wdrożenia. `start.ps1 -Network` ustawia
 sieć tylko na czas swojego działania i przywraca poprzednią wartość
-`AI_AUDIT_NETWORK` w powłoce.
+`ANCHOR_ML_NETWORK` w powłoce.
 
 Na sieci publicznej każdy zapis podpisuje MetaMask zalogowanego portfela;
 podpisywanie kluczem operatora po stronie serwera działa tylko lokalnie.
@@ -216,7 +216,7 @@ Uwagi metodologiczne:
 
 Pomiary kosztu audytu uruchamia `scripts/run_scenarios.py`. Scenariusz
 deklaruje komórki (parametr i rozmiar `k`) oraz liczbę powtórzeń, a wspólny
-mechanizm pomiarowy (`backend/scenarios/`) robi resztę: rozgrzewkę, kolejność
+mechanizm pomiarowy (`anchor_ml/measurement/`) robi resztę: rozgrzewkę, kolejność
 komórek losowaną w każdym powtórzeniu z zapisanego seeda, śledzenie
 finalności, statystyki i pliki CSV w jednym schemacie.
 
@@ -357,7 +357,7 @@ przebiegu XIII na `bench` (partia 1 to rozgrzewka):
 
 ```powershell
 $leaf = (Get-Content batches\bench\batch_2.json | ConvertFrom-Json).leaves[0]
-python backend/cli.py --network bench verify-proof --batch-id 2 --index 0 `
+python -m anchor_ml --network bench verify-proof --batch-id 2 --index 0 `
     --input-hash $leaf.input_hash --output-hash $leaf.output_hash
 ```
 
@@ -388,8 +388,8 @@ i ponowny trening modeli.
 
 ```powershell
 npm test
-python -m unittest discover -s backend/tests
-python -m compileall backend frontend scripts
+python -m unittest discover -s tests/python
+python -m compileall anchor_ml frontend tests
 ```
 
 ## Licencja

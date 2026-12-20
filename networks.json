@@ -1,8 +1,8 @@
 {
-  "_comment": "Single network definition shared by the Python backend (backend/core/networks.py), Hardhat (hardhat.config.js) and start.ps1. Keys are the network names everywhere: AI_AUDIT_NETWORK, --network flags and Hardhat networks.",
+  "_comment": "Single network definition shared by the Python backend (backend/core/networks.py), Hardhat (hardhat.config.js) and start.ps1. Keys are the network names everywhere: ANCHOR_ML_NETWORK, --network flags and Hardhat networks.",
   "networks": {
     "localhost": {
-      "display_name": "AI Audit Anvil",
+      "display_name": "anchor-ml Anvil",
       "chain_id": 1337,
       "layer": "L1",
       "stack": "anvil (local dev node, automine)",
@@ -20,7 +20,7 @@
       "docker_service": "anvil"
     },
     "bench": {
-      "display_name": "AI Audit Anvil (measurement)",
+      "display_name": "anchor-ml Anvil (measurement)",
       "chain_id": 31337,
       "layer": "L1",
       "stack": "anvil (ephemeral measurement node, automine, no state dumps)",

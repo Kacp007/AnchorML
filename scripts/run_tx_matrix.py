@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measure registerModel / storeRecord on one network and write CSV.
 
-Scenario XII on the shared harness (``backend/scenarios``). Each operation is
+Scenario XII on the shared harness (``anchor_ml/measurement``). Each operation is
 sent ``-n`` times (default 50) after a warm-up, one transaction at a time;
 each repetition sends both operations in a seeded random order (``--seed``).
 Gas, cost, time to inclusion, time to ``safe`` and to ``finalized`` are
@@ -9,7 +9,7 @@ recorded per transaction; the summary has mean ± SD, median and P95 next to a
 description of the network (client version, peers, block time, nodes).
 
 The network is resolved like everywhere else: ``--network``, else
-``AI_AUDIT_NETWORK`` from the environment, else ``.env``, else ``localhost``.
+``ANCHOR_ML_NETWORK`` from the environment, else ``.env``, else ``localhost``.
 Public networks need a funded ``TESTNET_PRIVATE_KEY``, an RPC URL and a
 deployment (see README.md)::
 
@@ -43,21 +43,20 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-BACKEND = ROOT / "backend"
-if str(BACKEND) not in sys.path:
-    sys.path.insert(0, str(BACKEND))
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 
 def parse_args(argv=None) -> argparse.Namespace:
-    from core.networks import PROFILES
-    from scenarios.console import add_run_arguments
+    from anchor_ml.core.networks import PROFILES
+    from anchor_ml.measurement.console import add_run_arguments
 
     p = argparse.ArgumentParser(
         description="registerModel/storeRecord transaction matrix -> CSV",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     p.add_argument("--network", choices=list(PROFILES), default=None,
-                   help="chain to measure (default: AI_AUDIT_NETWORK, else localhost)")
+                   help="chain to measure (default: ANCHOR_ML_NETWORK, else localhost)")
     p.add_argument("-n", "--iterations", type=int, default=50,
                    help="measured transactions per operation (default 50)")
     p.add_argument("--ops", default="register,store",
@@ -80,12 +79,12 @@ def main(argv=None) -> int:
             pass
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
 
-    from core.blockchain import BlockchainService
-    from core.config import activate_network, install_log_redaction
-    from core.context import DeploymentError
-    from scenarios.console import execute, runner_options
-    from scenarios.runner import Runner
-    from scenarios.tx_matrix import OPS, TxMatrixScenario
+    from anchor_ml.chain import BlockchainService
+    from anchor_ml.core.config import activate_network, install_log_redaction
+    from anchor_ml.core.context import DeploymentError
+    from anchor_ml.measurement.console import execute, runner_options
+    from anchor_ml.measurement.runner import Runner
+    from anchor_ml.measurement.scenarios.tx_matrix import OPS, TxMatrixScenario
 
     install_log_redaction()
     ctx = activate_network(args.network)

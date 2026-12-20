@@ -1,12 +1,12 @@
 """Inference -- send a query to AI and store the hash on-chain."""
 
-import bootstrap  # noqa: F401  -- sets sys.path (backend + frontend)
+import bootstrap  # noqa: F401  -- sets sys.path (anchor_ml + frontend)
 
 import streamlit as st
 
-from core.config import Config
-from core.hashing import sha256_path
-from inference import InferenceService
+from anchor_ml.core.config import Config
+from anchor_ml.core.hashing import sha256_path
+from anchor_ml.inference import InferenceService
 from components.ui import (
     friendly_error,
     get_bc,

@@ -1,4 +1,4 @@
-// Golden vectors for backend/merkle.py, produced by the reference
+// Golden vectors for anchor_ml/anchoring/merkle.py, produced by the reference
 // implementation (@openzeppelin/merkle-tree StandardMerkleTree, the layout
 // that OpenZeppelin's MerkleProof verifies on chain).
 
@@ -9,7 +9,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
-const OUT = path.join(ROOT, "backend", "tests", "fixtures", "merkle_vectors.json");
+const OUT = path.join(ROOT, "tests", "python", "fixtures", "merkle_vectors.json");
 const LIBRARY = JSON.parse(
   fs.readFileSync(path.join(ROOT, "node_modules", "@openzeppelin", "merkle-tree", "package.json"), "utf8")
 );

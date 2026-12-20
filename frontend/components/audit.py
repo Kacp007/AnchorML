@@ -13,7 +13,7 @@ from components.wallet import (
     get_auth_context,
     poll_wallet_transaction,
 )
-from core.hashing import canonical_json, sha256_json
+from anchor_ml.core.hashing import canonical_json, sha256_json
 
 
 _PENDING_KEY = "pending_automatic_audit"
