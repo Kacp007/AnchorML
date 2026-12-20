@@ -170,7 +170,6 @@ wątek, który odpytuje tagi `safe` i `finalized`, więc cały przebieg na Sepol
 trwa mniej więcej czas wysyłki plus jedno okno finalności (~15 min), a nie
 100 × 15 min. Bez
 `--network` skrypt używa sieci rozwiązanej jak wszędzie indziej.
-`scripts/run_testnet_matrix.py` to przestarzały alias.
 
 ```powershell
 python scripts/run_tx_matrix.py --network sepolia --dry-run
