@@ -224,6 +224,7 @@ class ResultsNamingTests(ContextTestCase):
             r.tx_matrix_raw(run_id), r.tx_matrix_summary(run_id),
             r.tx_matrix_cumulative(), r.training_matrix_run(run_id),
             r.training_matrix_cumulative(), r.training_matrix_progress(),
+            r.benchmark_raw(run_id), r.benchmark_summary(run_id), r.benchmark_cumulative(),
         ]
 
     def test_every_name_carries_the_network(self):
@@ -236,6 +237,7 @@ class ResultsNamingTests(ContextTestCase):
         self.assertEqual(names[2].name, "baseSepolia_tx_matrix.csv")
         self.assertEqual(names[3].name, "baseSepolia_training_matrix_20260101T000000Z.csv")
         self.assertEqual(names[4].name, "baseSepolia_training_matrix.csv")
+        self.assertEqual(names[8].name, "baseSepolia_benchmark.csv")
 
     def test_anvil_and_base_sepolia_results_are_disjoint(self):
         local = set(self._all_names(self.ctx("localhost"), "r1"))

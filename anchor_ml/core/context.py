@@ -266,6 +266,15 @@ class ResultsNaming:
     def training_matrix_progress(self) -> Path:
         return self._file("training_matrix_progress.json")
 
+    def benchmark_raw(self, run_id: str) -> Path:
+        return self._file(f"benchmark_{run_id}_raw.csv")
+
+    def benchmark_summary(self, run_id: str) -> Path:
+        return self._file(f"benchmark_{run_id}_summary.csv")
+
+    def benchmark_cumulative(self) -> Path:
+        return self._file("benchmark.csv")
+
 
 
 # ----------------------------------------------------------------------

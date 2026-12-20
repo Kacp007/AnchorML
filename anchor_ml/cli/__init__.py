@@ -6,10 +6,11 @@
 * ``inference``: ``infer``, ``list-records``;
 * ``verify``: ``verify``, ``verify-proof``;
 * ``measure``: ``measure list``, ``measure run`` (scenarios XI-XIV);
-* ``training_matrix``: ``training-matrix``.
+* ``training_matrix``: ``training-matrix``;
+* ``benchmark``: ``benchmark`` (the synthetic suite).
 """
 
 from anchor_ml.cli.app import cli, main
-from anchor_ml.cli import inference, measure, models, training_matrix, verify  # noqa: F401  (register commands)
+from anchor_ml.cli import benchmark, inference, measure, models, training_matrix, verify  # noqa: F401  (register commands)
 
 __all__ = ["cli", "main"]

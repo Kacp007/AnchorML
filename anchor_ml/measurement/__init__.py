@@ -10,5 +10,7 @@ The measurement harness and its scenarios.
 * ``registry``: scenarios runnable by key (``anchor-ml measure``);
 * ``console``: the command-line flow of a measurement run;
 * ``scenarios``: one module per scenario (XI ``sequential``, XII ``tx_matrix``,
-  XIII ``batched``, XIV ``overhead``).
+  XIII ``batched``, XIV ``overhead``);
+* ``benchmark``: the synthetic benchmark (``anchor-ml benchmark``), outside the
+  harness and kept as it was, for comparison with earlier results.
 """

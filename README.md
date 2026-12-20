@@ -170,6 +170,7 @@ anchor-ml [--network NAME] [-v] COMMAND [OPTIONS]
 | `verify-proof` | Check a record of a Merkle batch, in the app and on chain |
 | `training-matrix` | Train and register a fixed set of models, one per process |
 | `measure list`, `measure run` | Measurement scenarios (see below) |
+| `benchmark` | Synthetic benchmark: hashing, chain calls and inference (see below) |
 
 Examples:
 
@@ -235,6 +236,21 @@ Results are CSV files in `benchmark-results/<network>/`. A restart gives
 docker compose restart anvil-bench
 npx hardhat run scripts/deploy.js --network bench
 ```
+
+### Synthetic benchmark
+
+A quick suite: SHA-256 of 1 KB to 10 MB in memory, `registerModel`,
+`storeRecord`, `getRecord`, inference, and inference with a stored record.
+Every call is timed as a whole. It runs on the selected network as that chain
+stands, so its times are not comparable with the scenarios above:
+
+```powershell
+anchor-ml --network bench benchmark -n 20
+```
+
+It sends about 3 x N transactions and writes
+`<network>_benchmark_<run>_raw.csv` and `_summary.csv` to
+`benchmark-results/<network>/`.
 
 ## Base Sepolia
 
