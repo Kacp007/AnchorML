@@ -1,5 +1,6 @@
 import unittest
 
+import requests
 from eth_abi import decode as abi_decode
 from eth_abi import encode
 from web3 import Web3
@@ -12,6 +13,7 @@ from anchor_ml.chain import (
     wait_for_receipt,
 )
 from anchor_ml.core.context import MissingDeploymentError
+from anchor_ml.chain.service import _is_range_refusal
 from anchor_ml.chain.wallet import WalletIdentity
 from fake_chain import (
     ADDRESSES, FakeProject, FakeProvider, batch_root_log, fake_web3, receipt, rpc_error,
@@ -28,6 +30,12 @@ def _custom_error(signature: str, types, values) -> str:
 
 def _error_string(reason: str) -> str:
     return _custom_error("Error(string)", ["string"], [reason])
+
+
+def _http_error(status: int) -> requests.HTTPError:
+    response = requests.Response()
+    response.status_code = status
+    return requests.HTTPError(f"{status} Client Error for url: https://rpc.example/v2/key429", response=response)
 
 
 class ServiceTestCase(unittest.TestCase):
@@ -321,6 +329,77 @@ class EventFetchTests(ServiceTestCase):
         self.assertEqual(result.failed_ranges, [(50, 50 + bc.LOG_CHUNK_BLOCKS - 1)])
         self.assertEqual(attempts[50], bc.LOG_RETRIES)
         self.assertEqual(attempts[50 + bc.LOG_CHUNK_BLOCKS], 1)
+
+    def _scan(self, refuse, start=50, blocks=1000):
+        """Scan *blocks* blocks; *refuse(width)* returns an error or None."""
+        sleeps, served, calls = [], [], []
+        bc = BlockchainService(context=self.project.context(self.network),
+                               web3=fake_web3(self.provider), sleep=sleeps.append)
+
+        def get_logs(params):
+            f = params[0]
+            low, high = int(f["fromBlock"], 16), int(f["toBlock"], 16)
+            calls.append((low, high))
+            error = refuse(high - low + 1)
+            if error is not None:
+                raise error
+            served.append((low, high))
+            return []
+
+        self.provider.handlers["eth_getLogs"] = get_logs
+        result = bc.collect_chain_events(start, start + blocks - 1)
+        return result, served, calls, sleeps
+
+    def assertTiles(self, served, start, end):
+        self.assertEqual(served[0][0], start)
+        self.assertEqual(served[-1][1], end)
+        for (_, high), (low, _) in zip(served, served[1:]):
+            self.assertEqual(low, high + 1)
+
+    def test_a_refused_range_is_halved_and_the_width_kept(self):
+        result, served, calls, sleeps = self._scan(
+            lambda width: _http_error(400) if width > 10 else None)
+        self.assertEqual(result.failed_ranges, [])
+        self.assertTiles(served, 50, 1049)
+        self.assertEqual({high - low + 1 for low, high in served[:-1]}, {7})  # 500 -> ... -> 7
+        self.assertEqual(len(calls) - len(served), 6)  # six refusals, then the width sticks
+        self.assertEqual(sleeps, [])
+
+    def test_a_payload_too_large_answer_narrows_too(self):
+        result, served, _, _ = self._scan(lambda width: _http_error(413) if width > 200 else None)
+        self.assertEqual(result.failed_ranges, [])
+        self.assertTiles(served, 50, 1049)
+        self.assertEqual(served[0], (50, 174))  # 500 -> 250 -> 125
+
+    def test_json_rpc_range_errors_narrow_too(self):
+        message = ("{'code': -32602, 'message': 'Under the Free tier plan, you can make "
+                   "eth_getLogs requests with up to a 10 block range.'}")
+        result, served, _, _ = self._scan(lambda width: ValueError(message) if width > 10 else None)
+        self.assertEqual(result.failed_ranges, [])
+        self.assertTiles(served, 50, 1049)
+
+    def test_rate_limits_keep_the_width_and_back_off(self):
+        refusals = iter([_http_error(429)])
+        result, served, _, sleeps = self._scan(lambda width: next(refusals, None))
+        self.assertEqual(result.failed_ranges, [])
+        self.assertEqual(served, [(50, 549), (550, 1049)])
+        self.assertEqual(sleeps, [BlockchainService.LOG_RETRY_BACKOFF_S])
+
+    def test_a_refused_single_block_fails_the_rest_of_the_range(self):
+        result, served, calls, _ = self._scan(lambda width: _http_error(400))
+        self.assertEqual(served, [])
+        self.assertEqual(result.failed_ranges, [(50, 1049)])
+        self.assertEqual([high - low + 1 for low, high in calls], [500, 250, 125, 62, 31, 15, 7, 3, 1])
+
+    def test_range_refusals_are_told_from_rate_limits(self):
+        self.assertTrue(_is_range_refusal(_http_error(400)))
+        self.assertTrue(_is_range_refusal(_http_error(413)))
+        self.assertFalse(_is_range_refusal(_http_error(429)))
+        self.assertFalse(_is_range_refusal(_http_error(503)))
+        self.assertFalse(_is_range_refusal(ConnectionError("429 Too Many Requests")))
+        self.assertFalse(_is_range_refusal(ValueError("rate limit exceeded for this block range")))
+        self.assertTrue(_is_range_refusal(ValueError("query returned more than 10000 results")))
+        self.assertFalse(_is_range_refusal(TimeoutError("read timed out")))
 
     def test_events_are_decoded_by_block(self):
         bc = self.service()

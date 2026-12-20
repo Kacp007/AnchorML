@@ -49,6 +49,27 @@ from anchor_ml.core.hashing import hash_to_bytes32, normalize_hash
 
 logger = logging.getLogger(__name__)
 
+# eth_getLogs answers meaning "this block range is too wide": HTTP 400 or 413
+# (Alchemy's free tier, the public Base Sepolia RPC), or a JSON-RPC error that
+# names the range or the result count (Infura, QuickNode and others).
+_RANGE_REFUSAL_STATUS = (400, 413)
+_RANGE_REFUSAL_WORDS = ("range", "more than", "too many results", "too large", "response size")
+_RATE_LIMIT_WORDS = ("rate limit", "too many requests")
+
+
+def _is_range_refusal(exc: Exception) -> bool:
+    """Whether an ``eth_getLogs`` error means the block range is too wide.
+
+    Rate limits are not: they are retried with backoff at the same width.
+    """
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    if status is not None:
+        return status in _RANGE_REFUSAL_STATUS
+    text = str(exc).lower()
+    if any(word in text for word in _RATE_LIMIT_WORDS):
+        return False
+    return any(word in text for word in _RANGE_REFUSAL_WORDS)
+
 
 class BlockchainService:
     """Talks to one network's deployed contracts over JSON-RPC."""
@@ -629,18 +650,38 @@ class BlockchainService:
     ) -> Tuple[List[Any], List[Tuple[int, int]]]:
         """``eth_getLogs`` in chunks, each retried with backoff.
 
+        A chunk the RPC refuses as too wide (see :func:`_is_range_refusal`)
+        is halved at once, without backoff, and the narrower width is kept
+        for the rest of the range: providers cap the block range (e.g. 10
+        blocks on Alchemy's free tier). A refusal of a single block is not a
+        width problem, so the rest of the range is reported as failed.
+
         Returns the logs plus the ranges that still failed after retries.
         """
         logs: List[Any] = []
         failed: List[Tuple[int, int]] = []
-        for chunk_from in range(start, end + 1, self.LOG_CHUNK_BLOCKS):
-            chunk_to = min(chunk_from + self.LOG_CHUNK_BLOCKS - 1, end)
+        width = self.LOG_CHUNK_BLOCKS
+        chunk_from = start
+        while chunk_from <= end:
+            chunk_to = min(chunk_from + width - 1, end)
             params = {"fromBlock": chunk_from, "toBlock": chunk_to, "address": addresses}
+            narrowed = False
             for attempt in range(self.LOG_RETRIES):
                 try:
                     logs.extend(self.w3.eth.get_logs(params))
                     break
                 except Exception as exc:
+                    if _is_range_refusal(exc):
+                        if chunk_to == chunk_from:
+                            logger.warning("eth_getLogs refused a single block (%s): %s",
+                                           chunk_from, self.ctx.redact(exc))
+                            failed.append((chunk_from, end))
+                            return logs, failed
+                        width = max(1, (chunk_to - chunk_from + 1) // 2)
+                        logger.info("eth_getLogs refused %s blocks; narrowing to %s",
+                                    chunk_to - chunk_from + 1, width)
+                        narrowed = True
+                        break
                     if attempt + 1 == self.LOG_RETRIES:
                         logger.warning(
                             "eth_getLogs %s-%s failed after %s attempts: %s",
@@ -649,6 +690,8 @@ class BlockchainService:
                         failed.append((chunk_from, chunk_to))
                     else:
                         self._sleep(self.LOG_RETRY_BACKOFF_S * 2 ** attempt)
+            if not narrowed:
+                chunk_from = chunk_to + 1
         return logs, failed
 
     def collect_chain_events(self, from_block: int, to_block: int) -> ChainEvents:
