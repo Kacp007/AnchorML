@@ -139,11 +139,11 @@ class TxMatrixRunTests(TxMatrixTestCase):
         self.assertEqual(result.units[0].payload.status, "success")
 
     def test_a_finality_timeout_is_written_but_never_appended(self):
-        # Sepolia tracks the finalized tag; the fake chain never finalizes
+        # Base Sepolia tracks the finalized tag; the fake chain never finalizes
         # block 101, so the run measures everything but cannot complete.
-        self.project.deploy("sepolia", 11155111)
-        ctx = self.project.context("sepolia")
-        provider = FakeProvider(chain_id=11155111)
+        self.project.deploy("baseSepolia", 84532)
+        ctx = self.project.context("baseSepolia")
+        provider = FakeProvider(chain_id=84532)
         provider.handlers["eth_getTransactionReceipt"] = lambda p: receipt(p[0])
         result = self.run_matrix(self.service(ctx, provider), warmup=0, repetitions=2,
                                  finality_timeout_s=0.01)
@@ -174,20 +174,20 @@ class ResultFileTests(TxMatrixTestCase):
         self.assertEqual(list(cumulative[0]), SUMMARY_COLUMNS)
         self.assertEqual(len(cumulative), len(first.summary) + len(second.summary))
 
-    def test_anvil_and_sepolia_never_share_a_file(self):
-        self.project.deploy("sepolia", 11155111)
-        sepolia = self.project.context("sepolia")
-        provider = FakeProvider(chain_id=11155111)
+    def test_anvil_and_base_sepolia_never_share_a_file(self):
+        self.project.deploy("baseSepolia", 84532)
+        public = self.project.context("baseSepolia")
+        provider = FakeProvider(chain_id=84532)
         provider.handlers["eth_getTransactionReceipt"] = lambda p: receipt(p[0])
         written = []
-        for bc, kw in ((self.bc, {}), (self.service(sepolia, provider), {"track_finality": False})):
+        for bc, kw in ((self.bc, {}), (self.service(public, provider), {"track_finality": False})):
             result = self.run_matrix(bc, **kw)
             written.append({result.raw_path, result.summary_path, result.cumulative_path})
         self.assertFalse(written[0] & written[1])
         for path in written[0]:
             self.assertTrue(path.name.startswith("localhost_tx_matrix"), path.name)
         for path in written[1]:
-            self.assertTrue(path.name.startswith("sepolia_tx_matrix"), path.name)
+            self.assertTrue(path.name.startswith("baseSepolia_tx_matrix"), path.name)
 
 
 if __name__ == "__main__":

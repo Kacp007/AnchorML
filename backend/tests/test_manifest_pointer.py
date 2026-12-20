@@ -86,11 +86,11 @@ class ManifestPointerTests(unittest.TestCase):
 class PerNetworkManifestTests(unittest.TestCase):
     def test_public_network_uri_carries_no_local_path(self):
         with tempfile.TemporaryDirectory() as directory:
-            with Config.using(isolated_context(directory, "sepolia")):
+            with Config.using(isolated_context(directory, "baseSepolia")):
                 prov = build_model_provenance(_result("models/sentiment.joblib"))
                 path = write_manifest(prov, "sentiment_v1.0.0")
                 uri = manifest_uri(path)
-                self.assertEqual(uri, "manifest://sepolia/model_sentiment_v1.0.0.json")
+                self.assertEqual(uri, "manifest://baseSepolia/model_sentiment_v1.0.0.json")
                 self.assertNotIn(directory, uri)
                 manifest = read_manifest(uri)
                 self.assertTrue(manifest_matches_hash(manifest, provenance_hash(prov)))
@@ -105,20 +105,20 @@ class PerNetworkManifestTests(unittest.TestCase):
     def test_the_same_model_on_two_networks_keeps_two_manifests(self):
         with tempfile.TemporaryDirectory() as directory:
             paths = {}
-            for network, accuracy in (("localhost", 0.8), ("sepolia", 0.9)):
+            for network, accuracy in (("localhost", 0.8), ("baseSepolia", 0.9)):
                 with Config.using(isolated_context(directory, network)):
                     result = _result("m")
                     result.accuracy, result.metrics = accuracy, {"accuracy": accuracy}
                     paths[network] = write_manifest(build_model_provenance(result), "s_v1")
-            self.assertNotEqual(paths["localhost"], paths["sepolia"])
+            self.assertNotEqual(paths["localhost"], paths["baseSepolia"])
             local = json.loads(paths["localhost"].read_text(encoding="utf-8"))
             self.assertEqual(local["metrics"]["accuracy"], 0.8)
 
     def test_pointer_cannot_escape_the_manifest_directory(self):
         with tempfile.TemporaryDirectory() as directory:
-            with Config.using(isolated_context(directory, "sepolia")):
+            with Config.using(isolated_context(directory, "baseSepolia")):
                 self.assertIsNone(read_manifest("manifest://../secret.json"))
-                self.assertIsNone(read_manifest("manifest://sepolia/../x.json"))
+                self.assertIsNone(read_manifest("manifest://baseSepolia/../x.json"))
 
 
 if __name__ == "__main__":

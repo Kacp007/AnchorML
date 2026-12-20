@@ -18,7 +18,6 @@ from core.networks import (
 
 class ProfileTests(unittest.TestCase):
     def test_known_profiles(self):
-        self.assertEqual(get_profile("sepolia").chain_id, 11155111)
         self.assertEqual(get_profile("baseSepolia").chain_id, 84532)
         self.assertEqual(get_profile(None).key, "localhost")
 
@@ -31,13 +30,13 @@ class ProfileTests(unittest.TestCase):
             get_profile("mainnet")
 
     def test_layers(self):
-        self.assertEqual(PROFILES["sepolia"].layer, "L1")
+        self.assertEqual(PROFILES["localhost"].layer, "L1")
         self.assertEqual(PROFILES["baseSepolia"].layer, "L2")
         self.assertEqual(PROFILES["baseSepolia"].settlement, "sepolia")
 
     def test_finality_mode_is_an_enum(self):
         self.assertIs(PROFILES["localhost"].finality_mode, FinalityMode.INSTANT)
-        self.assertIs(PROFILES["sepolia"].finality_mode, FinalityMode.TAG)
+        self.assertIs(PROFILES["baseSepolia"].finality_mode, FinalityMode.TAG)
 
     def test_public_rpc_urls_carry_no_path_secrets(self):
         for profile in PROFILES.values():
@@ -45,8 +44,8 @@ class ProfileTests(unittest.TestCase):
 
     def test_explorer_urls(self):
         self.assertEqual(
-            PROFILES["sepolia"].explorer_tx_url("abc"),
-            "https://sepolia.etherscan.io/tx/0xabc",
+            PROFILES["baseSepolia"].explorer_tx_url("abc"),
+            "https://sepolia.basescan.org/tx/0xabc",
         )
         self.assertIsNone(PROFILES["localhost"].explorer_tx_url("0xabc"))
 
@@ -64,7 +63,7 @@ class SharedDefinitionTests(unittest.TestCase):
 
     def test_adding_a_network_is_one_entry(self):
         data = json.loads(NETWORKS_FILE.read_text(encoding="utf-8"))
-        data["networks"]["holesky"] = {**data["networks"]["sepolia"], "chain_id": 17000,
+        data["networks"]["holesky"] = {**data["networks"]["baseSepolia"], "chain_id": 17000,
                                        "display_name": "Holesky"}
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "networks.json"

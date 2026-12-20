@@ -419,7 +419,7 @@ def resolve_context(
     root = Path(root or PROJECT_ROOT)
     environ = os.environ if environ is None else environ
     settings: Dict[str, str] = {**_read_dotenv(root / ".env"), **dict(environ)}
-    # An empty value means "unset" (e.g. SEPOLIA_RPC_URL= in .env).
+    # An empty value means "unset" (e.g. BASE_SEPOLIA_RPC_URL= in .env).
     settings = {k: v for k, v in settings.items() if v != ""}
 
     profile = get_profile(network or settings.get("AI_AUDIT_NETWORK"))

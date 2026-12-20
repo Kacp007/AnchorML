@@ -100,7 +100,7 @@ class FakeProject:
         payload = {**ADDRESSES, "chainId": chain_id, "deployBlock": deploy_block}
         (directory / f"{network}.json").write_text(json.dumps(payload), encoding="utf-8")
 
-    def context(self, network: str = "sepolia", **environ):
+    def context(self, network: str = "baseSepolia", **environ):
         env = {"TESTNET_PRIVATE_KEY": FRESH_KEY, **environ}
         return resolve_context(network, environ=env, root=self.root)
 
@@ -118,7 +118,7 @@ def rpc_error(message: str, data: Optional[str] = None, code: int = 3) -> Dict[s
 class FakeProvider(BaseProvider):
     """Scripted JSON-RPC node. Set attributes or ``handlers[method]``."""
 
-    def __init__(self, chain_id: int = 11155111):
+    def __init__(self, chain_id: int = 84532):
         super().__init__()
         self.chain_id = chain_id
         self.calls: List[tuple] = []

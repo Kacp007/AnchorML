@@ -151,9 +151,9 @@ def _is_unknown_chain_error(result: Any) -> bool:
 def _network_request(handler: WalletHandler) -> None:
     """Switch MetaMask to the configured chain, adding it when unknown.
 
-    Public testnets such as Sepolia are built into MetaMask, so a switch is
-    enough. The local Anvil chain (and an L2 the user never added) needs
-    ``wallet_addEthereumChain``, which also switches.
+    On a public testnet a switch is tried first: MetaMask may know the chain
+    already. The local Anvil chain, and a testnet MetaMask reports as unknown,
+    need ``wallet_addEthereumChain``, which also switches.
     """
     adding = st.session_state.get(_NETWORK_ADD_KEY) or not Config.IS_PUBLIC_NETWORK
     if adding:

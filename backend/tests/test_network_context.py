@@ -64,22 +64,22 @@ class PrecedenceTests(ContextTestCase):
         self.assertEqual(self.ctx().network, "localhost")
 
     def test_dotenv_beats_default(self):
-        self.root.env_file(AI_AUDIT_NETWORK="sepolia")
-        self.assertEqual(self.ctx().network, "sepolia")
+        self.root.env_file(AI_AUDIT_NETWORK="baseSepolia")
+        self.assertEqual(self.ctx().network, "baseSepolia")
 
     def test_process_environment_beats_dotenv(self):
-        self.root.env_file(AI_AUDIT_NETWORK="sepolia")
+        self.root.env_file(AI_AUDIT_NETWORK="baseSepolia")
         ctx = self.ctx(environ={"AI_AUDIT_NETWORK": "baseSepolia"})
         self.assertEqual(ctx.network, "baseSepolia")
 
     def test_explicit_argument_beats_environment(self):
-        self.root.env_file(AI_AUDIT_NETWORK="sepolia")
+        self.root.env_file(AI_AUDIT_NETWORK="baseSepolia")
         ctx = self.ctx("localhost", environ={"AI_AUDIT_NETWORK": "baseSepolia"})
         self.assertEqual(ctx.network, "localhost")
 
     def test_settings_follow_the_same_precedence(self):
-        self.root.env_file(SEPOLIA_RPC_URL="https://dotenv.example/v2/a")
-        ctx = self.ctx("sepolia", environ={"SEPOLIA_RPC_URL": "https://env.example/v2/b"})
+        self.root.env_file(BASE_SEPOLIA_RPC_URL="https://dotenv.example/v2/a")
+        ctx = self.ctx("baseSepolia", environ={"BASE_SEPOLIA_RPC_URL": "https://env.example/v2/b"})
         self.assertEqual(ctx.rpc_url, "https://env.example/v2/b")
 
     def test_unknown_network_is_refused(self):
@@ -88,7 +88,7 @@ class PrecedenceTests(ContextTestCase):
         self.assertIn("Known networks", str(caught.exception))
 
     def test_public_network_never_reuses_the_local_rpc_url(self):
-        ctx = self.ctx("sepolia", environ={"RPC_URL": "http://127.0.0.1:8545"})
+        ctx = self.ctx("baseSepolia", environ={"RPC_URL": "http://127.0.0.1:8545"})
         self.assertEqual(ctx.rpc_url, ctx.profile.default_rpc_url)
         self.assertEqual(ctx.public_rpc_url, ctx.profile.public_rpc_url)
 
@@ -100,57 +100,57 @@ class SigningKeyTests(ContextTestCase):
         self.assertEqual(ctx.signing_key.reveal(), ANVIL_0)
 
     def test_public_network_needs_its_own_key(self):
-        ctx = self.ctx("sepolia", environ={"PRIVATE_KEY": FRESH_KEY})
+        ctx = self.ctx("baseSepolia", environ={"PRIVATE_KEY": FRESH_KEY})
         self.assertFalse(ctx.signing_key)
         with self.assertRaises(ValueError):
             ctx.check_signing_key(ctx.signing_key.reveal())
 
     def test_public_network_refuses_every_mnemonic_dev_account(self):
         for key in (ANVIL_0, ANVIL_19):
-            ctx = self.ctx("sepolia", environ={"TESTNET_PRIVATE_KEY": key})
+            ctx = self.ctx("baseSepolia", environ={"TESTNET_PRIVATE_KEY": key})
             with self.assertRaises(ValueError, msg=key):
                 ctx.check_signing_key(ctx.signing_key.reveal())
 
     def test_public_network_accepts_a_fresh_key(self):
-        ctx = self.ctx("sepolia", environ={"TESTNET_PRIVATE_KEY": FRESH_KEY})
+        ctx = self.ctx("baseSepolia", environ={"TESTNET_PRIVATE_KEY": FRESH_KEY})
         ctx.check_signing_key(ctx.signing_key.reveal())
 
     def test_key_never_appears_in_text_form(self):
-        ctx = self.ctx("sepolia", environ={"TESTNET_PRIVATE_KEY": FRESH_KEY})
+        ctx = self.ctx("baseSepolia", environ={"TESTNET_PRIVATE_KEY": FRESH_KEY})
         self.assertNotIn(FRESH_KEY[2:], repr(ctx))
         self.assertNotIn(FRESH_KEY[2:], str(ctx.signing_key))
 
 
 class DeploymentTests(ContextTestCase):
     def test_loads_the_network_deployment(self):
-        self.root.deployment("sepolia", 11155111)
-        dep = self.ctx("sepolia").require_deployment()
+        self.root.deployment("baseSepolia", 84532)
+        dep = self.ctx("baseSepolia").require_deployment()
         self.assertEqual(dep.registry, ADDR["AIModelRegistry"])
-        self.assertEqual(dep.chain_id, 11155111)
+        self.assertEqual(dep.chain_id, 84532)
         self.assertEqual(dep.deploy_block, 42)
-        self.assertTrue(dep.source.endswith("sepolia.json"))
+        self.assertTrue(dep.source.endswith("baseSepolia.json"))
 
     def test_chain_id_mismatch_is_refused(self):
-        self.root.deployment("sepolia", 1337)
-        ctx = self.ctx("sepolia")
+        self.root.deployment("baseSepolia", 1337)
+        ctx = self.ctx("baseSepolia")
         with self.assertRaises(DeploymentMismatchError):
             ctx.require_deployment()
 
     def test_missing_public_deployment_names_the_deploy_command(self):
         with self.assertRaises(MissingDeploymentError) as caught:
-            self.ctx("sepolia").require_deployment()
+            self.ctx("baseSepolia").require_deployment()
         message = str(caught.exception)
-        self.assertIn("sepolia", message)
-        self.assertIn("scripts/deploy.js --network sepolia", message)
+        self.assertIn("baseSepolia", message)
+        self.assertIn("scripts/deploy.js --network baseSepolia", message)
 
     def test_public_network_ignores_local_address_keys_and_legacy_file(self):
-        self.root.legacy_deployment(chainId=11155111)
+        self.root.legacy_deployment(chainId=84532)
         env = {k: ADDR[v] for k, v in (("ACCESS_ADDRESS", "AccessRegistry"),
                                          ("REGISTRY_ADDRESS", "AIModelRegistry"),
                                          ("AUDIT_ADDRESS", "ModelAudit"),
                                          ("INFERENCE_ADDRESS", "InferenceStore"))}
         with self.assertRaises(MissingDeploymentError):
-            self.ctx("sepolia", environ=env).require_deployment()
+            self.ctx("baseSepolia", environ=env).require_deployment()
 
     def test_localhost_falls_back_to_the_legacy_file(self):
         self.root.legacy_deployment()  # older files carry no chainId
@@ -175,24 +175,24 @@ class DeploymentTests(ContextTestCase):
         self.assertEqual(dep.access, ADDR["AccessRegistry"])
 
     def test_resolving_never_raises_for_a_bad_deployment(self):
-        self.root.deployment("sepolia", 1)
-        ctx = self.ctx("sepolia")  # the error surfaces on use, not on resolve
+        self.root.deployment("baseSepolia", 1)
+        ctx = self.ctx("baseSepolia")  # the error surfaces on use, not on resolve
         self.assertIsNone(ctx.deployment)
 
 
 class StatePathTests(ContextTestCase):
     def test_state_is_namespaced_by_network(self):
         local = self.ctx("localhost").state
-        sepolia = self.ctx("sepolia").state
+        public = self.ctx("baseSepolia").state
         for kind in ("models", "manifests", "training_params", "benchmark_results", "batches"):
-            a, b = getattr(local, kind).primary, getattr(sepolia, kind).primary
+            a, b = getattr(local, kind).primary, getattr(public, kind).primary
             self.assertNotEqual(a, b, kind)
             self.assertEqual(a.name, "localhost")
-            self.assertEqual(b.name, "sepolia")
+            self.assertEqual(b.name, "baseSepolia")
 
     def test_relative_base_dirs_resolve_against_the_root(self):
-        ctx = self.ctx("sepolia", environ={"MODELS_DIR": "./my-models"})
-        self.assertEqual(ctx.state.models.primary, self.root.path / "my-models" / "sepolia")
+        ctx = self.ctx("baseSepolia", environ={"MODELS_DIR": "./my-models"})
+        self.assertEqual(ctx.state.models.primary, self.root.path / "my-models" / "baseSepolia")
 
     def test_localhost_reads_fall_back_to_legacy_flat_state(self):
         state = self.ctx("localhost").state.manifests
@@ -210,7 +210,7 @@ class StatePathTests(ContextTestCase):
         self.assertEqual(state.find("p.json").read_text(encoding="utf-8"), "new")
 
     def test_public_networks_never_read_legacy_state(self):
-        state = self.ctx("sepolia").state.manifests
+        state = self.ctx("baseSepolia").state.manifests
         state.base.mkdir(parents=True)
         (state.base / "model_old_v1.json").write_text("{}", encoding="utf-8")
         self.assertIsNone(state.find("model_old_v1.json"))
@@ -292,37 +292,37 @@ class ResultsNamingTests(ContextTestCase):
         ]
 
     def test_every_name_carries_the_network(self):
-        names = self._all_names(self.ctx("sepolia"), "20260101T000000Z")
+        names = self._all_names(self.ctx("baseSepolia"), "20260101T000000Z")
         for path in names:
-            self.assertTrue(path.name.startswith("sepolia_"), path.name)
+            self.assertTrue(path.name.startswith("baseSepolia_"), path.name)
             self.assertNotIn("testnet", path.name)
-        self.assertEqual(names[0].name, "sepolia_tx_matrix_20260101T000000Z_raw.csv")
-        self.assertEqual(names[1].name, "sepolia_tx_matrix_20260101T000000Z_summary.csv")
-        self.assertEqual(names[2].name, "sepolia_tx_matrix.csv")
-        self.assertEqual(names[3].name, "sepolia_training_matrix_20260101T000000Z.csv")
-        self.assertEqual(names[4].name, "sepolia_training_matrix.csv")
+        self.assertEqual(names[0].name, "baseSepolia_tx_matrix_20260101T000000Z_raw.csv")
+        self.assertEqual(names[1].name, "baseSepolia_tx_matrix_20260101T000000Z_summary.csv")
+        self.assertEqual(names[2].name, "baseSepolia_tx_matrix.csv")
+        self.assertEqual(names[3].name, "baseSepolia_training_matrix_20260101T000000Z.csv")
+        self.assertEqual(names[4].name, "baseSepolia_training_matrix.csv")
 
-    def test_anvil_and_sepolia_results_are_disjoint(self):
+    def test_anvil_and_base_sepolia_results_are_disjoint(self):
         local = set(self._all_names(self.ctx("localhost"), "r1"))
-        sepolia = set(self._all_names(self.ctx("sepolia"), "r1"))
-        self.assertFalse(local & sepolia)
+        public = set(self._all_names(self.ctx("baseSepolia"), "r1"))
+        self.assertFalse(local & public)
         for path in local:
             self.assertEqual(path.parent, self.ctx("localhost").state.benchmark_results.primary)
 
     def test_results_can_be_rebased_to_another_directory(self):
         other = self.root.path / "elsewhere"
-        rebased = self.ctx("sepolia").results.in_dir(other)
-        self.assertEqual(rebased.tx_matrix_cumulative(), other / "sepolia_tx_matrix.csv")
+        rebased = self.ctx("baseSepolia").results.in_dir(other)
+        self.assertEqual(rebased.tx_matrix_cumulative(), other / "baseSepolia_tx_matrix.csv")
 
 
 class RedactionTests(ContextTestCase):
     def test_rpc_url_path_and_query_are_removed(self):
-        url = "https://eth-sepolia.g.alchemy.com/v2/SECRETKEY123?x=1"
-        ctx = self.ctx("sepolia", environ={"SEPOLIA_RPC_URL": url})
+        url = "https://base-sepolia.g.alchemy.com/v2/SECRETKEY123?x=1"
+        ctx = self.ctx("baseSepolia", environ={"BASE_SEPOLIA_RPC_URL": url})
         text = f"HTTPSConnectionPool: Max retries exceeded with url: {url} (Caused by ...)"
         out = ctx.redact(text)
         self.assertNotIn("SECRETKEY123", out)
-        self.assertIn("eth-sepolia.g.alchemy.com", out)
+        self.assertIn("base-sepolia.g.alchemy.com", out)
 
     def test_every_configured_rpc_url_is_redacted(self):
         env = {"BASE_SEPOLIA_RPC_URL": "https://base.example/key/BASEKEY"}
@@ -330,7 +330,7 @@ class RedactionTests(ContextTestCase):
         self.assertNotIn("BASEKEY", out)
 
     def test_signing_key_is_redacted(self):
-        ctx = self.ctx("sepolia", environ={"TESTNET_PRIVATE_KEY": FRESH_KEY})
+        ctx = self.ctx("baseSepolia", environ={"TESTNET_PRIVATE_KEY": FRESH_KEY})
         self.assertNotIn(FRESH_KEY[2:], ctx.redact(f"bad key {FRESH_KEY}"))
 
     def test_plain_text_is_untouched(self):

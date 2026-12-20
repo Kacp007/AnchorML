@@ -24,7 +24,7 @@ from scenarios.chain import (
 
 def _m(op="register", warmup=False, status="success", **kw):
     base = dict(
-        run_id="r1", network="sepolia", op=op, iteration=0, warmup=warmup,
+        run_id="r1", network="baseSepolia", op=op, iteration=0, warmup=warmup,
         tx_hash="0x01", nonce=0, tx_type=2, status=status,
     )
     base.update(kw)
@@ -148,8 +148,8 @@ class DescribeNetworkTests(unittest.TestCase):
         self.assertEqual(numbered, [5])  # one extra header, not one per block
 
     def test_rpc_host_strips_key(self):
-        self.assertEqual(rpc_host("https://eth-sepolia.g.alchemy.com/v2/SECRETKEY"),
-                         "eth-sepolia.g.alchemy.com")
+        self.assertEqual(rpc_host("https://base-sepolia.g.alchemy.com/v2/SECRETKEY"),
+                         "base-sepolia.g.alchemy.com")
         self.assertEqual(rpc_host("http://127.0.0.1:8545"), "127.0.0.1:8545")
 
 
@@ -179,10 +179,10 @@ class ProbeTests(ChainTestCase):
         self.assertIsNone(probe.in_flight)
 
     def test_tag_networks_hand_the_measurement_to_the_tracker(self):
-        self.project.deploy("sepolia", 11155111)
+        self.project.deploy("baseSepolia", 84532)
         provider = FakeProvider()
         provider.handlers["eth_getTransactionReceipt"] = lambda p: receipt(p[0])
-        bc = BlockchainService(context=self.project.context("sepolia"),
+        bc = BlockchainService(context=self.project.context("baseSepolia"),
                                web3=fake_web3(provider), sleep=lambda s: None)
         tracker = FinalityTracker(bc.w3, 1.0)
         m = TxProbe(bc, run_id="r1", tracker=tracker).measure(

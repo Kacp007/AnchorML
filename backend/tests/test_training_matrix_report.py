@@ -29,7 +29,7 @@ class TrainingMatrixReportTests(unittest.TestCase):
 
     def test_each_network_gets_its_own_run_and_cumulative_csv(self):
         paths = {}
-        for network in ("localhost", "sepolia"):
+        for network in ("localhost", "baseSepolia"):
             ctx = self.ctx(network)
             rows = [matrix_report.csv_row("r1", ctx, _record(), "t")]
             run = matrix_report.write_run(ctx.results, "r1", rows)
@@ -38,10 +38,10 @@ class TrainingMatrixReportTests(unittest.TestCase):
             self.assertEqual(run.name, f"{network}_training_matrix_r1.csv")
             self.assertEqual(cumulative.name, f"{network}_training_matrix.csv")
             self.assertEqual(read_csv(run)[0]["network"], network)
-        self.assertFalse(set(paths["localhost"]) & set(paths["sepolia"]))
+        self.assertFalse(set(paths["localhost"]) & set(paths["baseSepolia"]))
 
     def test_only_trained_rows_reach_the_cumulative_csv(self):
-        ctx = self.ctx("sepolia")
+        ctx = self.ctx("baseSepolia")
         rows = [matrix_report.csv_row("r1", ctx, _record(status), "t")
                 for status in ("ok", "failed", "skipped")]
         matrix_report.write_run(ctx.results, "r1", rows)
@@ -52,7 +52,7 @@ class TrainingMatrixReportTests(unittest.TestCase):
         self.assertEqual(cumulative[0]["params"], '{"C":1.0}')  # canonical_json
 
     def test_nothing_trained_leaves_the_cumulative_csv_alone(self):
-        ctx = self.ctx("sepolia")
+        ctx = self.ctx("baseSepolia")
         rows = [matrix_report.csv_row("r1", ctx, _record("failed"), "t")]
         self.assertIsNone(matrix_report.append_completed(ctx.results, rows))
         self.assertFalse(ctx.results.training_matrix_cumulative().exists())

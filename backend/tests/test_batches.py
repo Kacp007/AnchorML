@@ -35,8 +35,8 @@ def _files(root: Path):
 
 
 class BatchTestCase(unittest.TestCase):
-    network = "sepolia"
-    chain_id = 11155111
+    network = "baseSepolia"
+    chain_id = 84532
 
     def setUp(self):
         self.project = FakeProject()
@@ -65,7 +65,7 @@ class AnchorBatchTests(BatchTestCase):
         self.assertEqual(doc["batch_id"], 1)
         self.assertEqual(doc["tx_hash"], self.provider.sent[0])
         self.assertEqual(doc["block_number"], 101)
-        self.assertEqual((doc["network"], doc["chain_id"]), ("sepolia", self.chain_id))
+        self.assertEqual((doc["network"], doc["chain_id"]), ("baseSepolia", self.chain_id))
         self.assertEqual(doc["model_id"], 9)
         self.assertEqual(doc["count"], 5)
         self.assertEqual(doc["root"], anchored.root)
@@ -88,7 +88,7 @@ class AnchorBatchTests(BatchTestCase):
         before = _files(self.project.root)
         anchor_batch(self.bc, 9, _records(4))
         new = _files(self.project.root) - before
-        self.assertEqual({p.parent for p in new}, {self.project.root / "batches" / "sepolia"})
+        self.assertEqual({p.parent for p in new}, {self.project.root / "batches" / "baseSepolia"})
 
     def test_a_failed_send_leaves_the_pending_file_and_no_batch_file(self):
         self.store.send_error = rpc_error("nonce too low", code=-32000)
@@ -187,7 +187,7 @@ class VerifyBatchedRecordTests(BatchTestCase):
     def test_load_batch_without_a_file_names_the_network(self):
         with self.assertRaises(FileNotFoundError) as caught:
             load_batch(self.ctx, 2)
-        self.assertIn("sepolia", str(caught.exception))
+        self.assertIn("baseSepolia", str(caught.exception))
 
     def test_every_record_verifies_in_the_app_and_on_chain(self):
         for r in self.records:
@@ -277,7 +277,7 @@ class VerifyProofCommandTests(BatchTestCase):
     def test_a_missing_batch_file_is_a_clear_error(self):
         result = self.invoke("--batch-id", "7", "--index", "0", "-i", "q", "-o", "a")
         self.assertEqual(result.exit_code, 1)
-        self.assertIn("No batch file for batch 7 on sepolia", result.output)
+        self.assertIn("No batch file for batch 7 on baseSepolia", result.output)
 
 
 if __name__ == "__main__":

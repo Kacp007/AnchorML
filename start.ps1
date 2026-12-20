@@ -1,12 +1,12 @@
 # ============================================================
 #  AI Audit System - full startup script
 #  Usage:  .\start.ps1
-#          .\start.ps1 -Network sepolia
+#          .\start.ps1 -Network baseSepolia
 #  Flags:  -SkipTests   skip contract tests
 #          -SkipDeploy  skip deployment (use existing addresses)
 #          -Network     a key of networks.json: localhost (Anvil in Docker),
 #                       bench (ephemeral measurement Anvil in Docker),
-#                       sepolia or baseSepolia (public testnets; see
+#                       baseSepolia (public L2 testnet; see
 #                       README.md). Omitted: AI_AUDIT_NETWORK from the
 #                       environment, else from .env, else localhost (the same
 #                       precedence as the Python entry points).

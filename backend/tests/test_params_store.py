@@ -103,7 +103,7 @@ class ParamDiffTests(unittest.TestCase):
 class PerNetworkSnapshotTests(unittest.TestCase):
     def test_networks_do_not_see_each_others_snapshots(self):
         with tempfile.TemporaryDirectory() as directory:
-            with Config.using(isolated_context(directory, "sepolia")):
+            with Config.using(isolated_context(directory, "baseSepolia")):
                 write_params_snapshot(_result())
                 self.assertIsNotNone(read_params_snapshot(MODEL_HASH))
             with Config.using(isolated_context(directory, "localhost")):
@@ -118,7 +118,7 @@ class PerNetworkSnapshotTests(unittest.TestCase):
                 encoding="utf-8")
             with Config.using(isolated_context(directory, "localhost")):
                 self.assertEqual(read_params_snapshot(MODEL_HASH)["training_params"]["C"], 2.0)
-            with Config.using(isolated_context(directory, "sepolia")):
+            with Config.using(isolated_context(directory, "baseSepolia")):
                 self.assertIsNone(read_params_snapshot(MODEL_HASH))
 
 

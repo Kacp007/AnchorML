@@ -37,23 +37,6 @@
       "hardhat_chain_type": "l1",
       "docker_service": "anvil-bench"
     },
-    "sepolia": {
-      "display_name": "Sepolia",
-      "chain_id": 11155111,
-      "layer": "L1",
-      "stack": "ethereum-pos (Casper FFG + LMD-GHOST)",
-      "is_public": true,
-      "rpc_env": "SEPOLIA_RPC_URL",
-      "default_rpc_url": "https://ethereum-sepolia-rpc.publicnode.com",
-      "public_rpc_url": "https://ethereum-sepolia-rpc.publicnode.com",
-      "explorer_url": "https://sepolia.etherscan.io",
-      "settlement": "",
-      "finality_semantics": "L1 PoS: finalized checkpoint (~2 epochs)",
-      "finality_mode": "tag",
-      "receipt_poll_s": 0.25,
-      "finality_poll_s": 4.0,
-      "hardhat_chain_type": "l1"
-    },
     "baseSepolia": {
       "display_name": "Base Sepolia",
       "chain_id": 84532,

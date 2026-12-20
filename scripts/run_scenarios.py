@@ -16,7 +16,7 @@ the clean ``bench`` node, never on the app's persistent ``localhost``::
 
 Dry run (preflight, network description, cost estimate; sends nothing)::
 
-    python scripts/run_scenarios.py --scenario tx_matrix --network sepolia --dry-run
+    python scripts/run_scenarios.py --scenario tx_matrix --network baseSepolia --dry-run
 
 Output (``benchmark-results/<network>/``, UTF-8 with BOM):
 

@@ -80,7 +80,7 @@ docker compose down -v
 Po otwarciu aplikacji:
 
 1. kliknij **Connect MetaMask**;
-2. użyj **Switch to AI Audit Anvil** (na testnecie: **Switch to Sepolia**);
+2. użyj **Switch to AI Audit Anvil** (na testnecie: **Switch to Base Sepolia**);
 3. podpisz komunikat logowania;
 4. zatwierdzaj transakcje zapisu w MetaMask.
 
@@ -101,7 +101,7 @@ Publiczne konta demonstracyjne:
 Klucze są publiczne i służą wyłącznie do lokalnych testów. Nie wolno używać
 ich w publicznych sieciach ani przesyłać na nie prawdziwych środków.
 
-## Publiczny testnet (Sepolia L1, Base Sepolia L2)
+## Publiczny testnet (Base Sepolia, L2)
 
 Lokalny Anvil i testnety działają obok siebie. Sieć wybiera (pierwsze
 trafienie wygrywa): flaga `--network` (CLI, skrypty pomiarowe) lub
@@ -118,21 +118,19 @@ w jednym pliku `networks.json`, wspólnym dla Hardhata, skryptu deploy,
 |---|---|---|---|
 | `localhost` | 1337 | Anvil (Docker) | brak |
 | `bench` | 31337 | Anvil pomiarowy (Docker, bez zapisu stanu) | brak |
-| `sepolia` | 11155111 | L1 (Ethereum PoS) | https://sepolia.etherscan.io |
 | `baseSepolia` | 84532 | L2 (OP Stack, rozliczana na Sepolii) | https://sepolia.basescan.org |
 
 ### Konfiguracja
 
-1. Wygeneruj **nowy** klucz tylko do testnetu i zasil go z faucetu Sepolia
-   (dla Base Sepolia przenieś ETH oficjalnym bridge'em albo użyj faucetu Base).
+1. Wygeneruj **nowy** klucz tylko do testnetu i zasil go z faucetu Base
+   (albo przenieś ETH z Sepolii oficjalnym bridge'em).
    Backend odmawia podpisywania na sieci publicznej każdym z 20 znanych kont
    Anvila/Hardhata (sprawdzany jest adres), bo boty natychmiast przejmują
    środki wysłane na te adresy.
 2. W `.env` uzupełnij:
 
 ```dotenv
-SEPOLIA_RPC_URL=https://...        # np. Alchemy/Infura; klucz API zostaje po stronie serwera
-BASE_SEPOLIA_RPC_URL=https://...
+BASE_SEPOLIA_RPC_URL=https://...   # np. Alchemy/Infura; klucz API zostaje po stronie serwera
 TESTNET_PRIVATE_KEY=0x...
 INITIAL_AUDITOR=                    # opcjonalnie adres MetaMask z AUDITOR_ROLE
 ```
@@ -143,8 +141,8 @@ INITIAL_AUDITOR=                    # opcjonalnie adres MetaMask z AUDITOR_ROLE
 3. Wdróż kontrakty i uruchom aplikację:
 
 ```powershell
-npm run deploy:sepolia               # albo: npm run deploy:base-sepolia
-.\start.ps1 -Network sepolia -SkipTests
+npm run deploy:base-sepolia
+.\start.ps1 -Network baseSepolia -SkipTests
 ```
 
 Skrypt deploy sprawdza chain id RPC względem `networks.json` i przerywa, jeśli
@@ -154,9 +152,9 @@ sieć tylko na czas swojego działania i przywraca poprzednią wartość
 
 Na sieci publicznej każdy zapis podpisuje MetaMask zalogowanego portfela;
 podpisywanie kluczem operatora po stronie serwera działa tylko lokalnie.
-MetaMask zna Sepolię natywnie, więc aplikacja wywołuje tylko
-`wallet_switchEthereumChain`. Base Sepolia jest dodawana z publicznym RPC
-z profilu, a nigdy z `SEPOLIA_RPC_URL`, który może zawierać klucz API.
+Aplikacja najpierw próbuje `wallet_switchEthereumChain`, a gdy MetaMask nie
+zna sieci, dodaje ją z publicznym RPC z profilu, nigdy z
+`BASE_SEPOLIA_RPC_URL`, który może zawierać klucz API.
 
 ### Matryca transakcji
 
@@ -166,19 +164,17 @@ każdą operację 50 razy (domyślnie), po jednej transakcji rozgrzewkowej, któ
 nie wchodzi do statystyk. W każdym powtórzeniu kolejność operacji jest losowana
 z seeda zapisanego w CSV (`--seed` ją odtwarza). Transakcje idą sekwencyjnie:
 każda czeka na włączenie do bloku przed następną. Finalność śledzi osobny
-wątek, który odpytuje tagi `safe` i `finalized`, więc cały przebieg na Sepolii
-trwa mniej więcej czas wysyłki plus jedno okno finalności (~15 min), a nie
-100 × 15 min. Bez
+wątek, który odpytuje tagi `safe` i `finalized`, więc cały przebieg na Base
+Sepolii trwa mniej więcej czas wysyłki plus jedno okno finalności, a nie
+100 okien. Bez
 `--network` skrypt używa sieci rozwiązanej jak wszędzie indziej.
 
 ```powershell
-python scripts/run_tx_matrix.py --network sepolia --dry-run
-python scripts/run_tx_matrix.py --network sepolia `
-    --network-nodes <N> --network-nodes-source "<źródło, data>"
+python scripts/run_tx_matrix.py --network baseSepolia --dry-run
 python scripts/run_tx_matrix.py --network baseSepolia `
     --network-nodes 1 --network-nodes-source "single sequencer"
 python scripts/run_tx_matrix.py --network bench -n 3 --yes       # test lokalny
-python scripts/run_training_matrix.py --network sepolia --sklearn-only
+python scripts/run_training_matrix.py --network baseSepolia --sklearn-only
 ```
 
 Wyniki trafiają do `benchmark-results/<sieć>/` (UTF-8 z BOM, czytelne
@@ -372,14 +368,13 @@ weryfikacje przechodzą.
 ### Ponowne wdrożenie istniejących sieci
 
 `InferenceStore` ma nowe funkcje partii, więc wdrożenia sprzed tej zmiany
-(`localhost`, Sepolia, Base Sepolia) trzeba wymienić. Skrypt deploy rozpoznaje
+(`localhost`, Base Sepolia) trzeba wymienić. Skrypt deploy rozpoznaje
 stary `InferenceStore` (brak `batchCount()`) i przy najbliższym uruchomieniu,
 także przez `.\start.ps1`, wdraża od nowa wszystkie cztery kontrakty.
 `FORCE_DEPLOY=1` wymusza nowe wdrożenie zawsze:
 
 ```powershell
 $env:FORCE_DEPLOY = "1"; npx hardhat run scripts/deploy.js --network localhost; Remove-Item Env:FORCE_DEPLOY
-npm run deploy:sepolia
 npm run deploy:base-sepolia
 ```
 

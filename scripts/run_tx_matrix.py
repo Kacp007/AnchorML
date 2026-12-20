@@ -13,16 +13,14 @@ The network is resolved like everywhere else: ``--network``, else
 Public networks need a funded ``TESTNET_PRIVATE_KEY``, an RPC URL and a
 deployment (see README.md)::
 
-    npm run deploy:sepolia
+    npm run deploy:base-sepolia
 
 Dry run (network description + cost estimate, sends nothing)::
 
-    python scripts/run_tx_matrix.py --network sepolia --dry-run
+    python scripts/run_tx_matrix.py --network baseSepolia --dry-run
 
-Full run (Sepolia L1; Base Sepolia L2 for comparison)::
+Full run on Base Sepolia (L2)::
 
-    python scripts/run_tx_matrix.py --network sepolia \\
-        --network-nodes <N> --network-nodes-source "<crawler/explorer, date>"
     python scripts/run_tx_matrix.py --network baseSepolia \\
         --network-nodes 1 --network-nodes-source "single sequencer"
 

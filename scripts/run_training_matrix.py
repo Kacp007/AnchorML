@@ -9,15 +9,15 @@ MetaMask): ``PRIVATE_KEY`` locally, ``TESTNET_PRIVATE_KEY`` on a testnet.
 The network is resolved like everywhere else (``--network``, else
 ``AI_AUDIT_NETWORK`` from the environment, else ``.env``, else localhost) and
 passed explicitly to every CLI call. It needs a reachable node and a
-deployment for that network (``.\\start.ps1`` or ``npm run deploy:sepolia``).
+deployment for that network (``.\\start.ps1`` or ``npm run deploy:base-sepolia``).
 
 Default (sklearn + Hugging Face, including DistilGPT-2)::
 
     python scripts/run_training_matrix.py --network localhost
 
-Sklearn only, on Sepolia::
+Sklearn only, on Base Sepolia::
 
-    python scripts/run_training_matrix.py --network sepolia --sklearn-only
+    python scripts/run_training_matrix.py --network baseSepolia --sklearn-only
 
 Results go to ``benchmark-results/<network>/``:
 

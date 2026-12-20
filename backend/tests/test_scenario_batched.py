@@ -150,8 +150,8 @@ class BatchedScenarioTests(BatchedTestCase):
 
 
 class PublicNetworkTests(BatchedTestCase):
-    network = "sepolia"
-    chain_id = 11155111
+    network = "baseSepolia"
+    chain_id = 84532
 
     def test_at_most_ten_chain_checks_per_batch_with_a_deepest_leaf(self):
         _, result = self.run_scenario(ks=(50,), repetitions=2, model_id=9,
@@ -182,7 +182,7 @@ class PublicNetworkTests(BatchedTestCase):
         self.provider.handlers["eth_getBlockByNumber"] = blocks
         scenario, runner = self.runner(ks=(2,), repetitions=1, model_id=9,
                                        finality_timeout_s=10)
-        # A fast tracker instead of Sepolia's polling interval.
+        # A fast tracker instead of Base Sepolia's polling interval.
         runner.tracker = FinalityTracker(self.bc.w3, 0.01)
         runner.probe.tracker = runner.tracker
         result = runner.run()

@@ -36,8 +36,8 @@ def _error_string(reason: str) -> str:
 
 
 class ServiceTestCase(unittest.TestCase):
-    network = "sepolia"
-    chain_id = 11155111
+    network = "baseSepolia"
+    chain_id = 84532
 
     def setUp(self):
         self.project = FakeProject()
@@ -53,10 +53,10 @@ class ServiceTestCase(unittest.TestCase):
 
 class ConstructionTests(ServiceTestCase):
     def test_missing_deployment_is_a_clear_error(self):
-        ctx = self.project.context("baseSepolia")
+        ctx = self.project.context("bench")  # never deployed in this project
         with self.assertRaises(MissingDeploymentError) as caught:
             BlockchainService(context=ctx, web3=fake_web3(self.provider))
-        self.assertIn("--network baseSepolia", str(caught.exception))
+        self.assertIn("--network bench", str(caught.exception))
 
     def test_public_network_without_key_is_refused(self):
         ctx = self.project.context(self.network, TESTNET_PRIVATE_KEY="")
@@ -66,7 +66,7 @@ class ConstructionTests(ServiceTestCase):
     def test_service_reads_addresses_from_its_context(self):
         bc = self.service()
         self.assertEqual(bc.inference.address.lower(), ADDRESSES["InferenceStore"])
-        self.assertEqual(bc.profile.key, "sepolia")
+        self.assertEqual(bc.profile.key, "baseSepolia")
 
     def test_wallet_identity_needs_no_key(self):
         wallet = WalletIdentity.external(address="0x" + "cd" * 20, provider="metamask")
