@@ -119,28 +119,6 @@ def get_bc(wallet=None):
     return _get_bc_for_wallet(wallet or get_active_wallet())
 
 
-def server_signing_allowed() -> bool:
-    """Whether the UI may sign with the server's operator key.
-
-    Only on the local dev chain. On a public network the operator key holds
-    real (testnet) ETH and ``msg.sender`` would not be the signed-in wallet,
-    so the UI never builds that signer there.
-    """
-    from anchor_ml.core.config import Config
-
-    return not Config.IS_PUBLIC_NETWORK
-
-
-@st.cache_resource(show_spinner=False)
-def get_operator_bc():
-    """Local operator signer (Anvil account #0) for the UI benchmark only."""
-    from anchor_ml.chain import BlockchainService
-
-    if not server_signing_allowed():
-        raise RuntimeError("Server-side signing is disabled on public networks.")
-    return BlockchainService()
-
-
 @st.cache_data(ttl=30, show_spinner=False)
 def _fetch_all_models(model_count: int):
     """Read every model once, cached and keyed by the on-chain count.
