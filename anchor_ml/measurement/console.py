@@ -104,7 +104,9 @@ def _execute_local(runner: Runner, *, dry_run: bool, highlight: Sequence[str],
         target = runner.results.directory if runner.results else "(not written)"
         out(f"\nResults would go to {target}")
         return 0
-    return _report(runner.run(), highlight, out)
+    # The chain highlights (gas, inclusion, finality) never occur here.
+    own = tuple(metric.name for metric in runner.scenario.metrics)
+    return _report(runner.run(), tuple(highlight) + own, out)
 
 
 def _report(result, highlight: Sequence[str], out: Callable[[str], None]) -> int:

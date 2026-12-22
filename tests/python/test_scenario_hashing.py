@@ -108,6 +108,18 @@ class HashingScenarioTests(HashingTestCase):
         # Warm-up, warm and warm-1mib each read the file first.
         self.assertEqual(read.call_count, 3)
 
+    def test_the_console_report_shows_the_scenarios_own_metrics(self):
+        from anchor_ml.measurement.console import execute
+
+        scenario = self.scenario(sizes_mib=[1], artifacts=[])
+        runner = Runner(self.bc, scenario, repetitions=1, seed=3,
+                        results=self.ctx.results, log=lambda line: None)
+        lines = []
+        self.assertEqual(execute(runner, dry_run=False, assume_yes=True, out=lines.append), 0)
+        report = "\n".join(lines)
+        self.assertIn("hash_ms", report)
+        self.assertIn("throughput_mib_s", report)
+
     def test_the_corpus_is_written_once(self):
         scenario = self.scenario(sizes_mib=[1], artifacts=[])
         scenario.setup(None, lambda line: None)
