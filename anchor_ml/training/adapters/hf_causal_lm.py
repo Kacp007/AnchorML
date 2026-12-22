@@ -13,7 +13,12 @@ from typing import Any, Dict, Optional
 
 from anchor_ml.training.adapters.hf_common import discard_trainer_checkpoints, maybe_push
 from anchor_ml.training.base import BaseTrainer, TrainingResult
-from anchor_ml.training.data import compute_dataset_hash, load_hf_dataset, require_columns
+from anchor_ml.training.data import (
+    DATASET_SEED,
+    dataset_fingerprint,
+    load_hf_dataset,
+    require_columns,
+)
 from anchor_ml.training.registry import register
 
 logger = logging.getLogger(__name__)
@@ -78,7 +83,12 @@ class HuggingFaceCausalLMTrainer(BaseTrainer):
 
         ds = load_hf_dataset(dataset_name, split="train", max_samples=max_samples)
         require_columns(ds, {"text_column": text_col})
-        dataset_hash = compute_dataset_hash([str(x) for x in ds[text_col]])
+        # One split: the causal LM has no held-out set.
+        dataset_hash, dataset = dataset_fingerprint(
+            {"train": ([str(x)] for x in ds[text_col])},
+            {"name": dataset_name, "hf_split": "train", "seed": DATASET_SEED,
+             "max_samples": max_samples, "columns": {"text": text_col}},
+        )
 
         tokenizer = AutoTokenizer.from_pretrained(base_model)
         if tokenizer.pad_token is None:
@@ -148,6 +158,7 @@ class HuggingFaceCausalLMTrainer(BaseTrainer):
             model_path=str(out_dir),
             model_hash=model_hash,
             dataset_hash=dataset_hash,
+            dataset=dataset,
             training_params=params,
             training_params_hash=params_hash,
             accuracy=0.0,

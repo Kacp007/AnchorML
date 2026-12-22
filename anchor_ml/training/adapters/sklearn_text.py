@@ -22,7 +22,9 @@ from sklearn.svm import LinearSVC
 
 from anchor_ml.training.base import BaseTrainer, TrainingResult
 from anchor_ml.training.data import (
-    compute_dataset_hash,
+    DATASET_SEED,
+    TRAIN_RATIO,
+    dataset_fingerprint,
     load_hf_dataset,
     require_columns,
     train_test_split,
@@ -123,7 +125,12 @@ class SklearnTextClassifier(BaseTrainer):
         train_texts, test_texts, train_labels, test_labels = train_test_split(
             texts, labels
         )
-        dataset_hash = compute_dataset_hash(texts)
+        dataset_hash, dataset = dataset_fingerprint(
+            {"train": zip(train_texts, train_labels), "test": zip(test_texts, test_labels)},
+            {"name": dataset_name, "hf_split": "train", "seed": DATASET_SEED,
+             "max_samples": max_samples, "train_ratio": TRAIN_RATIO,
+             "columns": {"text": text_col, "label": label_col}},
+        )
         label_map = self._build_label_map(labels)
 
         params = {
@@ -157,6 +164,7 @@ class SklearnTextClassifier(BaseTrainer):
             model_path=str(out_path),
             model_hash=model_hash,
             dataset_hash=dataset_hash,
+            dataset=dataset,
             training_params=params,
             training_params_hash=params_hash,
             accuracy=acc,

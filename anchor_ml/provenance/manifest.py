@@ -57,6 +57,7 @@ def build_model_provenance(result: "TrainingResult") -> ModelProvenance:
         metrics=result.metrics or {"accuracy": result.accuracy, "f1": result.f1},
         environment=capture_environment().to_dict(),
         label_map=_normalize_label_map(result.label_map),
+        dataset=result.dataset,
         created_at=datetime.now(timezone.utc).isoformat(),
     )
 

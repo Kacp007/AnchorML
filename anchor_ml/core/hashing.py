@@ -96,9 +96,18 @@ def sha256_json(obj: Any) -> str:
     return sha256_text(canonical_json(obj))
 
 
-def sha256_texts(texts: Iterable[str]) -> str:
-    """SHA-256 of newline-joined texts (used to fingerprint a dataset)."""
-    return sha256_text("\n".join(texts))
+def sha256_json_lines(rows: Iterable[Any]) -> str:
+    r"""Streamed SHA-256 over ``canonical_json(row) + "\n"`` for every row.
+
+    Used to fingerprint a dataset split. Canonical JSON escapes newlines
+    inside strings, so the line encoding is injective (``["a\nb"]`` and
+    ``["a"], ["b"]`` differ), and memory stays flat however many rows.
+    """
+    h = hashlib.sha256()
+    for row in rows:
+        h.update(canonical_json(row).encode("utf-8"))
+        h.update(b"\n")
+    return h.hexdigest()
 
 
 # Files the Hugging Face Hub adds to a snapshot that are not part of the model

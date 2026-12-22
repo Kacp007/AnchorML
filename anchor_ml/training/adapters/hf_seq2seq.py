@@ -13,7 +13,12 @@ from typing import Any, Dict, Optional
 
 from anchor_ml.training.adapters.hf_common import discard_trainer_checkpoints, maybe_push
 from anchor_ml.training.base import BaseTrainer, TrainingResult
-from anchor_ml.training.data import compute_dataset_hash, load_hf_dataset_dict, require_columns
+from anchor_ml.training.data import (
+    DATASET_SEED,
+    dataset_fingerprint,
+    load_hf_dataset_dict,
+    require_columns,
+)
 from anchor_ml.training.registry import register
 
 logger = logging.getLogger(__name__)
@@ -81,7 +86,13 @@ class HuggingFaceSeq2SeqTrainer(BaseTrainer):
             dataset_name, max_samples=max_samples, eval_samples=eval_samples,
         )
         require_columns(train_ds, {"input_column": in_col, "target_column": tgt_col})
-        dataset_hash = compute_dataset_hash([str(x) for x in train_ds[in_col]])
+        dataset_hash, dataset = dataset_fingerprint(
+            {"train": zip([str(x) for x in train_ds[in_col]], [str(x) for x in train_ds[tgt_col]]),
+             "test": zip([str(x) for x in eval_ds[in_col]], [str(x) for x in eval_ds[tgt_col]])},
+            {"name": dataset_name, "hf_splits": {"train": "train", "test": "test"},
+             "seed": DATASET_SEED, "max_samples": max_samples, "eval_samples": eval_samples,
+             "columns": {"input": in_col, "target": tgt_col}},
+        )
 
         tokenizer = AutoTokenizer.from_pretrained(base_model)
 
@@ -164,6 +175,7 @@ class HuggingFaceSeq2SeqTrainer(BaseTrainer):
             model_path=str(out_dir),
             model_hash=model_hash,
             dataset_hash=dataset_hash,
+            dataset=dataset,
             training_params=params,
             training_params_hash=params_hash,
             accuracy=0.0,
