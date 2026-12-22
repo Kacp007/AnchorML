@@ -30,6 +30,24 @@ def rpc_host(url: str) -> str:
         return ""
 
 
+def describe_offline(profile: NetworkProfile) -> Dict[str, Any]:
+    """The network columns of a run that never talks to the chain: only what
+    the profile says, no RPC call."""
+    info: Dict[str, Any] = {col: "" for col in NETWORK_COLUMNS}
+    info.update(
+        network=profile.key,
+        display_name=profile.display_name,
+        layer=profile.layer,
+        stack=profile.stack,
+        chain_id=profile.chain_id,
+        settlement=profile.settlement,
+        network_nodes="n/a",
+        network_nodes_source="local measurement, no chain access",
+        evm_snapshots="off",
+    )
+    return info
+
+
 def describe_network(
     w3,
     profile: NetworkProfile,

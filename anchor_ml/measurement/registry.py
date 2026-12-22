@@ -14,7 +14,7 @@ from typing import Callable, Dict, List, Optional
 
 # Scenario modules, imported by load().
 _MODULES = tuple(f"anchor_ml.measurement.scenarios.{name}"
-                 for name in ("tx_matrix", "sequential", "batched", "overhead"))
+                 for name in ("tx_matrix", "sequential", "batched", "overhead", "hashing"))
 
 
 @dataclass
@@ -30,6 +30,8 @@ class ScenarioOptions:
     model_id: Optional[int] = None
     # Operations of the transaction matrix (--ops); None: all of them.
     ops: Optional[List[str]] = None
+    # How the hashing scenario evicts files for a cold read (--purge).
+    purge: str = "file"
 
 
 @dataclass(frozen=True)

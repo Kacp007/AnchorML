@@ -49,7 +49,7 @@ from anchor_ml.core.context import ResultsNaming
 from anchor_ml.core.csvio import append_csv, write_csv
 from anchor_ml.core.networks import FinalityMode
 from anchor_ml.core.stats import format_pm, ols_slope, summarize
-from anchor_ml.measurement.environment import describe_network, NETWORK_COLUMNS
+from anchor_ml.measurement.environment import NETWORK_COLUMNS, describe_network, describe_offline
 from anchor_ml.measurement.finality import FinalityTracker
 from anchor_ml.measurement.preflight import PlannedCall, preflight
 from anchor_ml.measurement.probe import TxProbe
@@ -147,6 +147,12 @@ class Scenario:
     key: str = ""
     subject: str = ""
     default_repetitions: int = 30
+    # False for a scenario that never talks to the chain (e.g. hashing files):
+    # no preflight, snapshots, record counts or finality tracking.
+    uses_chain: bool = True
+    # Extra summary columns, filled from environment() after setup (e.g. the
+    # host of a local measurement).
+    environment_columns: Sequence[str] = ()
     # Unmeasured runs before the first repetition (per cell or per scenario,
     # as the scenario defines its warm-up); reported in the summary.
     warmup_runs: int = 0
@@ -168,6 +174,10 @@ class Scenario:
 
     def setup(self, probe: TxProbe, log: Callable[[str], None]) -> None:
         """Unmeasured preparation (e.g. registering the model records refer to)."""
+
+    def environment(self) -> Dict[str, Any]:
+        """Values of :attr:`environment_columns`, read after setup."""
+        return {}
 
     def warmup(self, probe: TxProbe,
                log: Callable[[str], None]) -> List[Tuple[Optional[Cell], Any]]:
@@ -279,9 +289,11 @@ class Runner:
         self.network_options = dict(network_nodes=network_nodes,
                                     network_nodes_source=network_nodes_source,
                                     block_sample=block_sample)
-        self.use_tracker = track_finality and self.profile.finality_mode is FinalityMode.TAG
+        chain = scenario.uses_chain
+        self.use_tracker = (chain and track_finality
+                            and self.profile.finality_mode is FinalityMode.TAG)
         # Only where the profile allows it, never on a public network.
-        self.use_snapshots = (evm_snapshots and self.profile.evm_snapshots
+        self.use_snapshots = (chain and evm_snapshots and self.profile.evm_snapshots
                               and not self.profile.is_public)
         self.tracker = FinalityTracker(bc.w3, self.profile.finality_poll_s)
         self.probe = TxProbe(
@@ -300,6 +312,8 @@ class Runner:
         return preflight(self.bc, self.scenario.planned_calls(self.repetitions))
 
     def describe_network(self) -> Dict[str, Any]:
+        if not self.scenario.uses_chain:
+            return describe_offline(self.profile)
         return describe_network(self.bc.w3, self.profile, account=self.bc.address,
                                 rpc_url=self.bc.ctx.rpc_url, evm_snapshots=self.use_snapshots,
                                 **self.network_options)
@@ -323,10 +337,14 @@ class Runner:
             result.network = self.describe_network()
             if self.use_tracker:
                 self.tracker.start()
-            self.probe.count_stored_records()
+            chain = scenario.uses_chain
+            if chain:
+                self.probe.count_stored_records()
             scenario.setup(self.probe, self.log)
+            result.network.update(scenario.environment())
             # Setup may write outside the probe (e.g. registering a model).
-            self.probe.count_stored_records()
+            if chain:
+                self.probe.count_stored_records()
 
             current.update(phase="warmup", mark=len(self.probe.sent))
             if scenario.warmup_runs:
@@ -353,7 +371,8 @@ class Runner:
                         self.probe.fill_block_timestamps()
                         self._revert(snapshot)
                         snapshot = self._snapshot()
-                    self.probe.count_stored_records()
+                    if chain:
+                        self.probe.count_stored_records()
                     current.update(phase="measure", cell=cell, repetition=repetition,
                                    mark=len(self.probe.sent))
                     rep = scenario.run_repetition(
@@ -489,7 +508,7 @@ def build_summary(scenario: Scenario, cells: Sequence[Cell], result: RunResult) 
             "finished_at": result.finished_at,
             "incomplete": result.incomplete or "",
         }
-        for col in NETWORK_COLUMNS:
+        for col in [*NETWORK_COLUMNS, *scenario.environment_columns]:
             row[col] = result.network.get(col, "")
         return row
 
@@ -568,6 +587,7 @@ def repetition_rows(scenario: Scenario, result: RunResult) -> List[Dict[str, Any
 
 def write_results(scenario: Scenario, result: RunResult, results: ResultsNaming) -> RunResult:
     """Per-run raw, repetition and summary CSVs; complete runs also go to the cumulative one."""
+    summary_columns = SUMMARY_COLUMNS + list(scenario.environment_columns)
     key = scenario.key
     raw_columns = list(scenario.raw_columns) or CELL_COLUMNS + ["warmup"]
     result.raw_path = write_csv(results.scenario_raw(key, result.run_id), raw_columns,
@@ -580,8 +600,8 @@ def write_results(scenario: Scenario, result: RunResult, results: ResultsNaming)
             + [m.name for m in per_rep],
             repetition_rows(scenario, result))
     result.summary_path = write_csv(results.scenario_summary(key, result.run_id),
-                                    SUMMARY_COLUMNS, result.summary)
+                                    summary_columns, result.summary)
     if result.summary and not result.incomplete:
         result.cumulative_path = append_csv(results.scenario_cumulative(key),
-                                            SUMMARY_COLUMNS, result.summary)
+                                            summary_columns, result.summary)
     return result

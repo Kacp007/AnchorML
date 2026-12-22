@@ -11,7 +11,7 @@ import json
 import logging
 import secrets
 from pathlib import Path
-from typing import Any, Iterable, Union
+from typing import Any, Iterable, List, Union
 
 from eth_hash.auto import keccak as _keccak
 
@@ -63,11 +63,16 @@ def keccak256(data: bytes) -> bytes:
     return _keccak(data)
 
 
-def sha256_file(path: Union[str, Path]) -> str:
-    """Streamed SHA-256 of a file's contents."""
+def sha256_file(path: Union[str, Path], *, chunk: int = _CHUNK) -> str:
+    """Streamed SHA-256 of a file's contents.
+
+    The app always reads 4 KiB at a time (the published baseline timings were
+    measured so); *chunk* exists only for the hashing measurement, and the
+    digest does not depend on it.
+    """
     h = hashlib.sha256()
     with open(path, "rb") as f:
-        for block in iter(lambda: f.read(_CHUNK), b""):
+        for block in iter(lambda: f.read(chunk), b""):
             h.update(block)
     return h.hexdigest()
 
@@ -126,7 +131,21 @@ def _is_ignored_artifact_part(rel_posix: str) -> bool:
     return rel_posix in _ARTIFACT_IGNORE
 
 
-def sha256_directory(directory: Union[str, Path], *, canonical_artifact: bool = True) -> str:
+def artifact_files(directory: Union[str, Path], *, canonical_artifact: bool = True) -> List[Path]:
+    """The files :func:`sha256_directory` hashes, in the order it hashes them."""
+    root = Path(directory)
+    files = []
+    for p in sorted(root.rglob("*"), key=lambda x: x.relative_to(root).as_posix()):
+        if not p.is_file():
+            continue
+        if canonical_artifact and _is_ignored_artifact_part(p.relative_to(root).as_posix()):
+            continue
+        files.append(p)
+    return files
+
+
+def sha256_directory(directory: Union[str, Path], *, canonical_artifact: bool = True,
+                     chunk: int = _CHUNK) -> str:
     """Deterministic SHA-256 over every file in a directory tree.
 
     Files are visited in sorted order of their POSIX relative path. For each
@@ -139,24 +158,19 @@ def sha256_directory(directory: Union[str, Path], *, canonical_artifact: bool = 
     """
     root = Path(directory)
     h = hashlib.sha256()
-    for p in sorted(root.rglob("*"), key=lambda x: x.relative_to(root).as_posix()):
-        if not p.is_file():
-            continue
-        rel = p.relative_to(root).as_posix()
-        if canonical_artifact and _is_ignored_artifact_part(rel):
-            continue
-        h.update(rel.encode("utf-8"))
+    for p in artifact_files(root, canonical_artifact=canonical_artifact):
+        h.update(p.relative_to(root).as_posix().encode("utf-8"))
         h.update(b"\0")
         with open(p, "rb") as f:
-            for block in iter(lambda: f.read(_CHUNK), b""):
+            for block in iter(lambda: f.read(chunk), b""):
                 h.update(block)
     return h.hexdigest()
 
 
-def sha256_path(path: Union[str, Path]) -> str:
+def sha256_path(path: Union[str, Path], *, chunk: int = _CHUNK) -> str:
     """Hash a model artifact regardless of whether it is a file or a dir."""
     p = Path(path)
-    return sha256_directory(p) if p.is_dir() else sha256_file(p)
+    return sha256_directory(p, chunk=chunk) if p.is_dir() else sha256_file(p, chunk=chunk)
 
 
 # ----------------------------------------------------------------------

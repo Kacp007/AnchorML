@@ -54,6 +54,8 @@ def execute(
     """Preflight, then dry run or run. Returns the process exit code."""
     ctx = runner.bc.ctx
     profile = runner.profile
+    if not runner.scenario.uses_chain:
+        return _execute_local(runner, dry_run=dry_run, highlight=highlight, out=out)
     try:
         pre = runner.preflight()
     except Exception as exc:
@@ -85,7 +87,27 @@ def execute(
             out("Cancelled.")
             return 0
 
-    result = runner.run()
+    return _report(runner.run(), highlight, out)
+
+
+def _execute_local(runner: Runner, *, dry_run: bool, highlight: Sequence[str],
+                   out: Callable[[str], None]) -> int:
+    """A scenario that never talks to the chain: no preflight, no confirmation."""
+    subject = f" [{runner.scenario.subject}]" if runner.scenario.subject else ""
+    out(f"Scenario: {runner.scenario.key}{subject}  run {runner.run_id}  "
+        f"{runner.repetitions} repetitions  seed {runner.seed}")
+    out("Local measurement: no chain access, no transactions.")
+    if dry_run:
+        out("\nCells:")
+        for cell in runner.scenario.cells():
+            out(f"  {cell.label}")
+        target = runner.results.directory if runner.results else "(not written)"
+        out(f"\nResults would go to {target}")
+        return 0
+    return _report(runner.run(), highlight, out)
+
+
+def _report(result, highlight: Sequence[str], out: Callable[[str], None]) -> int:
     out("")
     if result.aborted:
         out(f"Run aborted: {result.aborted}")
@@ -93,6 +115,8 @@ def execute(
         out(f"Incomplete: {result.finality_timeout}")
     for row in result.summary:
         label = row["param"] if int(row["k"] or 1) == 1 else f"{row['param']} k={row['k']}"
+        if row.get("subject") and row.get("scenario") == "hashing":
+            label = f"{row['subject'][:24]} {row['param']}"
         if row["level"] == DRIFT:
             slope = f"{row['mean_pm_sd']} ms per 1,000 stored records" if row["mean_pm_sd"] else row["note"]
             out(f"  {label:20} {'drift':18} n={row['n']:<3} {slope}")

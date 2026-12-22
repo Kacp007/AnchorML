@@ -46,6 +46,7 @@ state.json
 /training-params/
 /batches/
 /record-salts/
+/hash-corpus/
 /benchmark-results/
 /checkpoints/
 /runs/
