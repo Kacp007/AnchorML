@@ -6,7 +6,9 @@ inference pipeline, each executed in full:
 
 * V0: inference only (``InferenceService.infer``, the app's local path,
   including whatever model loading its backend does on every call);
-* V1: V0 + SHA-256 of the query and of the answer;
+* V1: V0 + the record's salted hashes, as ``InferenceService.run`` makes
+  them: two fresh 32-byte salts, SHA-256(salt || text) of the query and of
+  the answer, and the salt file written and flushed to disk;
 * V2: V1 + ``storeRecord``, sent through the run's transaction probe, up to
   the receipt;
 * V3: V2 + ``recordAudit`` with the payload of the app's automatic audit
@@ -22,7 +24,8 @@ V2 - V1, ``d_audit_ms`` = V3 - V2. Pairing removes the drift between
 repetitions (caches, node load) from the differences. Each step is also
 timed where it runs (unit level: ``hash_ms``, ``store_ms``, ``audit_ms``),
 because a microsecond step cannot be resolved as a difference of two
-inference times.
+inference times. V1's step is split in two: ``hash_ms`` (salts and hashes)
+and ``salt_store_ms`` (the salt file).
 
 One run measures one artifact (the cell's subject); ``anchor-ml measure run``
 runs the scenario once per ``--artifact``. Setup registers the artifact
@@ -39,7 +42,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from anchor_ml.core.hashing import sha256_directory, sha256_file, sha256_text
+from anchor_ml.core.hashing import sha256_directory, sha256_file
 from anchor_ml.measurement import ops
 from anchor_ml.measurement.preflight import PlannedCall
 from anchor_ml.measurement.probe import TxProbe
@@ -68,7 +71,7 @@ DEFAULT_ARTIFACTS = (
 WARMUP_PIPELINES = 3
 
 UNIT_COLUMNS = ["variant", "order", "answer", "total_ms", "infer_ms", "hash_ms",
-                "store_ms", "audit_ms", "send_ms", "store_tx", "store_gas",
+                "salt_store_ms", "store_ms", "audit_ms", "send_ms", "store_tx", "store_gas",
                 "audit_tx", "audit_gas", "stored_records"]
 
 
@@ -137,7 +140,10 @@ class OverheadScenario(Scenario):
         # The steps themselves, timed inside every variant that runs them.
         # Hashing takes microseconds, below what V1 - V0 can resolve next to
         # the inference's own spread.
-        Metric("hash_ms", "ms", digits=4, note=lambda units: "hashing step in V1-V3"),
+        Metric("hash_ms", "ms", digits=4,
+               note=lambda units: "salts and salted hashes, in V1-V3"),
+        Metric("salt_store_ms", "ms", digits=4,
+               note=lambda units: "salt file written and flushed, in V1-V3"),
         Metric("store_ms", "ms", digits=2, note=lambda units: "storeRecord step in V2-V3"),
         Metric("audit_ms", "ms", digits=2, note=lambda units: "recordAudit step in V3"),
     )
@@ -156,6 +162,7 @@ class OverheadScenario(Scenario):
             from anchor_ml.inference import InferenceService
             inference = InferenceService()
         self.inference = inference
+        self.salt_store = bc.ctx.state.record_salts
 
     def cells(self) -> List[Cell]:
         return [Cell(PARAM, 1, self.subject)]
@@ -175,7 +182,7 @@ class OverheadScenario(Scenario):
     def planned_calls(self, repetitions: int) -> List[PlannedCall]:
         pipelines = repetitions + self.warmup_runs
         model_id = self.model_id or 1
-        sample_in, sample_out = sha256_text(QUERY), sha256_text("positive")
+        sample_in, sample_out = random_hash(), random_hash()
         store = self.bc.store_inference_call(model_id, sample_in, sample_out)
         report = audit_report(model_id, random_hash(), sample_in, sample_out)
         audit = self.bc.record_audit_call(**ops.audit_payload(model_id, report))
@@ -218,8 +225,11 @@ class OverheadScenario(Scenario):
         answer = ops.infer_local(self.inference, str(self.artifact), QUERY).value
         t_infer = end = time.perf_counter()
         if variant >= 1:
-            input_hash, output_hash = ops.hash_record(QUERY, answer).value
+            salted = ops.hash_record(QUERY, answer).value
+            t_salted = time.perf_counter()
+            ops.store_salts(self.salt_store, salted, self.model_id)
             t_hash = end = time.perf_counter()
+            input_hash, output_hash = salted.input_hash, salted.output_hash
         if variant >= 2:
             stored = ops.anchor_record(probe, self.model_id, input_hash, output_hash,
                                        iteration=iteration, warmup=warmup)
@@ -234,7 +244,8 @@ class OverheadScenario(Scenario):
                                "infer_ms": _ms(t0, t_infer), "total_ms": _ms(t0, end),
                                "stored_records": stored_records}
         if variant >= 1:
-            row["hash_ms"] = _ms(t_infer, t_hash)
+            row["hash_ms"] = _ms(t_infer, t_salted)
+            row["salt_store_ms"] = _ms(t_salted, t_hash)
         if variant >= 2:
             row.update(store_ms=_ms(t_hash, t_store), store_tx=stored.tx_hash,
                        store_gas=stored.gas_used,

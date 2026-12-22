@@ -20,6 +20,9 @@ class InferenceResult:
     output_hash: str
     tx_hash: Optional[str] = None
     record_id: Optional[int] = None
+    # Hex salts of the two hashes (``integrity/record_salts.py``).
+    input_salt: str = ""
+    output_salt: str = ""
 
 
 class BaseInferenceBackend(ABC):

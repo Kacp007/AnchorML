@@ -218,6 +218,8 @@ class StatePaths:
     benchmark_results: StateDir
     # Batch files (leaves of anchored Merkle batches).
     batches: StateDir
+    # Salts of inference records, one file per record, keyed by input hash.
+    record_salts: StateDir
 
 
 @dataclass(frozen=True)
@@ -423,6 +425,7 @@ def resolve_context(
         training_params=state("TRAINING_PARAMS_DIR", "training-params"),
         benchmark_results=state("BENCHMARK_RESULTS_DIR", "benchmark-results"),
         batches=state("BATCHES_DIR", "batches"),
+        record_salts=state("RECORD_SALTS_DIR", "record-salts"),
     )
     results = ResultsNaming(profile.key, state_paths.benchmark_results.primary)
     tx = TxSettings(

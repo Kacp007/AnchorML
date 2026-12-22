@@ -28,8 +28,9 @@ from components.ui import (
     short_hash,
 )
 from anchor_ml.core.config import Config
-from anchor_ml.core.hashing import normalize_hash, sha256_text
+from anchor_ml.core.hashing import normalize_hash
 from anchor_ml.inference import InferenceService
+from anchor_ml.integrity.record_salts import RecordSalts, SaltNotFound
 from anchor_ml.provenance.manifest import manifest_matches_hash, read_manifest
 from anchor_ml.integrity.tampering import TamperingSimulator
 from anchor_ml.training.telemetry import read_training_telemetry
@@ -576,26 +577,39 @@ def _render_inferences(bc, model) -> None:
         st.caption("Pre-filled from your most recent inference on the Inference page.")
     original_query = st.text_area("Original question", key="inspect_inf_q")
     original_answer = st.text_area("Original answer", key="inspect_inf_a")
+    with st.expander("Salts disclosed by the record's owner (optional)"):
+        st.caption(
+            "Records commit to salted hashes. The salts are found in this "
+            "machine's salt store by the record's input hash; fill these in "
+            "only to check a record whose salts were given to you."
+        )
+        given_input_salt = st.text_input("Input salt (hex)", key="inspect_inf_in_salt")
+        given_output_salt = st.text_input("Output salt (hex)", key="inspect_inf_out_salt")
 
     if st.button("Verify inference", type="primary"):
         st.session_state.pop(_INFERENCE_RESULT, None)
         if not original_query.strip() or not original_answer.strip():
             st.warning("Please provide both the original question and answer.")
+        elif bool(given_input_salt.strip()) != bool(given_output_salt.strip()):
+            st.warning("Give both salts, or neither.")
         else:
             try:
                 record = bc.get_inference(int(record_id))
                 if int(record.model_id) != int(model.model_id):
                     st.error("That record is not attributed to this model.")
                     return
-                ok = InferenceService(blockchain_service=bc).verify(
-                    int(record_id), original_query.strip(), original_answer.strip()
+                salts = (RecordSalts.from_hex(given_input_salt.strip(), given_output_salt.strip())
+                         if given_input_salt.strip() else None)
+                check = InferenceService(blockchain_service=bc).check(
+                    int(record_id), original_query.strip(), original_answer.strip(), salts
                 )
+                ok = check.passed
                 payload = {
                     "record_id": int(record_id),
                     "model_id": int(model.model_id),
                     "passed": ok,
-                    "computed_input_hash": sha256_text(original_query.strip()),
-                    "computed_output_hash": sha256_text(original_answer.strip()),
+                    "computed_input_hash": check.input_hash,
+                    "computed_output_hash": check.output_hash,
                     "stored_input_hash": record.input_hash,
                     "stored_output_hash": record.output_hash,
                 }
@@ -615,6 +629,8 @@ def _render_inferences(bc, model) -> None:
                         )
                     },
                 )
+            except SaltNotFound as exc:
+                st.error(str(exc))
             except Exception as exc:
                 st.error(friendly_error(exc))
 

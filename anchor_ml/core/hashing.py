@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import secrets
 from pathlib import Path
 from typing import Any, Iterable, Union
 
@@ -31,6 +32,26 @@ def sha256_bytes(data: bytes) -> str:
 def sha256_text(text: str) -> str:
     """SHA-256 of a string encoded as UTF-8."""
     return sha256_bytes(text.encode("utf-8"))
+
+
+SALT_BYTES = 32
+
+
+def new_salt() -> bytes:
+    """A fresh random salt for one hashed inference text (32 bytes)."""
+    return secrets.token_bytes(SALT_BYTES)
+
+
+def sha256_salted_text(salt: bytes, text: str) -> str:
+    """SHA-256 of ``salt || text`` (UTF-8), as lowercase hex.
+
+    The salt makes a low-entropy text (a class label, a templated query)
+    impossible to find by hashing a dictionary of candidates; it is stored
+    off-chain and disclosed together with the text when a record is checked.
+    """
+    if len(salt) != SALT_BYTES:
+        raise ValueError(f"A salt is {SALT_BYTES} bytes, got {len(salt)}")
+    return sha256_bytes(bytes(salt) + text.encode("utf-8"))
 
 
 def keccak256(data: bytes) -> bytes:

@@ -287,11 +287,20 @@ if result:
 
     col1, col2 = st.columns(2)
     with col1:
-        hash_field("Input hash (SHA-256)", result.input_hash)
-        hash_field("Output hash (SHA-256)", result.output_hash)
+        hash_field("Input hash (salted SHA-256)", result.input_hash)
+        hash_field("Output hash (salted SHA-256)", result.output_hash)
     with col2:
         hash_field("TX hash", result.tx_hash or "", tx=True)
         hash_field("Record ID", str(result.record_id or ""))
+    with st.expander("Salts (kept off-chain)"):
+        st.caption(
+            "Each hash is SHA-256 of a random 32-byte salt followed by the text, "
+            "so nobody can recover a short answer by hashing guesses. The salts "
+            "are saved in this machine's salt store before the record is signed. "
+            "Give them, with the texts, to whoever should verify this record."
+        )
+        hash_field("Input salt", result.input_salt)
+        hash_field("Output salt", result.output_salt)
 
     if result.record_id:
         st.info(

@@ -10,7 +10,8 @@ Scenarios compose these. An operation never reimplements the action:
 * batches go through ``anchoring.batches.anchor_batch`` (tree, batch files,
   root transaction through the probe);
 * proofs and their verification use ``anchoring.merkle`` and the contract view;
-* inference uses ``InferenceService.infer`` and hashing ``core.hashing``.
+* inference uses ``InferenceService.infer``; record hashing and the salt
+  store use ``integrity.record_salts``, as ``InferenceService.run`` does.
 
 Timed operations return the value and the time taken (``perf_counter``) of
 the action alone.
@@ -20,11 +21,13 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
-from typing import Any, Dict, List, Sequence, Tuple
+from typing import Any, Dict, List, Sequence
 
 from anchor_ml.anchoring import merkle
 from anchor_ml.anchoring.batches import AnchoredBatch, BatchRecordRef, anchor_batch
-from anchor_ml.core.hashing import canonical_json, sha256_json, sha256_text
+from anchor_ml.core.context import StateDir
+from anchor_ml.core.hashing import canonical_json, sha256_json
+from anchor_ml.integrity.record_salts import SaltedRecord, salt_record, save_salts
 from anchor_ml.measurement.probe import TxProbe
 from anchor_ml.measurement.transactions import TxMeasurement
 
@@ -127,7 +130,15 @@ def infer_local(inference, artifact: str, query: str) -> Timed:
 
 
 def hash_record(query: str, answer: str) -> Timed:
-    """The record's SHA-256 query and answer hashes (value: the pair)."""
+    """Fresh salts and the record's salted query and answer hashes
+    (value: the :class:`SaltedRecord`)."""
     started = time.perf_counter()
-    pair: Tuple[str, str] = (sha256_text(query), sha256_text(answer))
-    return Timed(pair, _ms_since(started))
+    record: SaltedRecord = salt_record(query, answer)
+    return Timed(record, _ms_since(started))
+
+
+def store_salts(state: StateDir, record: SaltedRecord, model_id: int) -> Timed:
+    """Write the record's salt file, flushed to disk (value: its path)."""
+    started = time.perf_counter()
+    path = save_salts(state, record, model_id=model_id)
+    return Timed(path, _ms_since(started))

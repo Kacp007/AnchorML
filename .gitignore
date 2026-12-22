@@ -45,6 +45,7 @@ state.json
 /manifests/
 /training-params/
 /batches/
+/record-salts/
 /benchmark-results/
 /checkpoints/
 /runs/

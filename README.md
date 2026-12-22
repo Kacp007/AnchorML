@@ -6,11 +6,12 @@ blockchain. It is a research tool at an early (alpha) stage.
 - **Models:** a trained model (scikit-learn or Hugging Face Transformers) is
   fingerprinted with SHA-256. It is described by a provenance manifest
   (dataset, parameters, metrics) and registered on chain.
-- **Inferences:** each inference stores the hashes of its query and answer on
-  chain, one record per inference or many records under one Merkle root.
-- **Later checks:** anyone holding the model, the manifest or the original
-  query and answer can recompute the hashes and compare them with what the
-  chain holds.
+- **Inferences:** each inference stores salted hashes of its query and
+  answer on chain, one record per inference or many records under one Merkle
+  root. The salts stay off-chain, in `record-salts/<network>/`.
+- **Later checks:** anyone holding the model, the manifest, or the original
+  query and answer with their salts can recompute the hashes and compare
+  them with what the chain holds.
 
 It has three parts:
 
@@ -181,6 +182,12 @@ anchor-ml list-models
 anchor-ml infer --backend local --local-model text_clf_v1.0.0.joblib --model-id 1 -q "A great film."
 anchor-ml verify --record-id 1 -i "A great film." -o "positive"
 ```
+
+`verify` and `verify-proof` find a record's salts in `record-salts/<network>/`
+by the record's input hash. To check a record from another machine, pass the
+salts its owner disclosed with `--input-salt` and `--output-salt` (`infer`
+prints them). Without its salt file a record cannot be checked, so back the
+folder up together with `batches/`.
 
 `anchor-ml COMMAND --help` lists every option.
 
