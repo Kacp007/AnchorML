@@ -16,6 +16,7 @@ import anchor_ml.inference.openai_backend  # noqa: F401
 import anchor_ml.inference.sklearn_backend  # noqa: F401
 from anchor_ml.core.config import Config
 from anchor_ml.core.context import StateDir
+from anchor_ml.inference import model_cache
 from anchor_ml.inference import registry as _reg
 from anchor_ml.inference.base import InferenceResult, load_task_type
 from anchor_ml.integrity.record_salts import (
@@ -136,6 +137,12 @@ class InferenceService:
         salts: Optional[RecordSalts] = None,
     ) -> bool:
         return self.check(record_id, original_query, original_answer, salts).passed
+
+    @staticmethod
+    def clear_model_cache() -> None:
+        """Forget every loaded local model: the next local inference loads
+        its model from disk again (``inference/model_cache.py``)."""
+        model_cache.clear()
 
     @staticmethod
     def list_local_models() -> List[str]:

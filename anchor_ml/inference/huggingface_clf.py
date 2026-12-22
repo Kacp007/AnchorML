@@ -2,6 +2,7 @@
 
 import logging
 
+from anchor_ml.inference import model_cache
 from anchor_ml.inference.base import BaseInferenceBackend, load_label_map
 from anchor_ml.inference.registry import register
 
@@ -16,14 +17,17 @@ class HuggingFaceClfBackend(BaseInferenceBackend):
         from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
         model_dir = kwargs["model_path"]
-        tokenizer = AutoTokenizer.from_pretrained(str(model_dir))
-        model = AutoModelForSequenceClassification.from_pretrained(str(model_dir))
-        model.eval()
+
+        def load():
+            tokenizer = AutoTokenizer.from_pretrained(str(model_dir))
+            model = AutoModelForSequenceClassification.from_pretrained(str(model_dir))
+            model.eval()
+            return tokenizer, model, load_label_map(model_dir)
+
+        tokenizer, model, label_map = model_cache.cached("huggingface_clf", [model_dir], load)
 
         inputs = tokenizer(query, return_tensors="pt", truncation=True, max_length=256)
         with torch.no_grad():
             logits = model(**inputs).logits
         pred = int(torch.argmax(logits, dim=-1).item())
-
-        label_map = load_label_map(model_dir)
         return label_map.get(pred, str(pred))

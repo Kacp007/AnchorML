@@ -16,13 +16,23 @@ from anchor_ml.measurement.runner import Runner
 class FakeInference:
     """Answers every query after a fixed delay."""
 
-    def __init__(self, delay_s=0.002, answer="positive"):
+    def __init__(self, delay_s=0.002, answer="positive", load_s=0.003):
         self.delay_s = delay_s
+        self.load_s = load_s
         self.answer = answer
         self.calls = []
+        self.loaded = False
+        self.cache_clears = 0
+
+    def clear_model_cache(self):
+        self.cache_clears += 1
+        self.loaded = False
 
     def infer(self, query, **kwargs):
         self.calls.append((query, kwargs))
+        if not self.loaded:
+            time.sleep(self.load_s)
+            self.loaded = True
         time.sleep(self.delay_s)
         return self.answer
 
@@ -55,14 +65,14 @@ class OverheadTestCase(unittest.TestCase):
 
 
 class OverheadScenarioTests(OverheadTestCase):
-    def test_all_four_variants_run_in_every_repetition(self):
+    def test_all_five_variants_run_in_every_repetition(self):
         _, result = self.run_scenario()
         self.assertIsNone(result.aborted)
         raw = read_csv(result.raw_path)
         measured = [r for r in raw if r["warmup"] == "False"]
         for repetition in ("0", "1", "2"):
             variants = [r["variant"] for r in measured if r["repetition"] == repetition]
-            self.assertEqual(sorted(variants), ["V0", "V1", "V2", "V3"])
+            self.assertEqual(sorted(variants), ["V0", "V0c", "V1", "V2", "V3"])
         reps = read_csv(result.repetitions_path)
         for row in reps:
             mine = sorted((r for r in measured if r["repetition"] == row["repetition"]),
@@ -74,6 +84,8 @@ class OverheadScenarioTests(OverheadTestCase):
         warm = [r for r in raw if r["warmup"] == "True"]
         self.assertEqual([r["variant"] for r in warm], ["V3"] * 3)
         self.assertTrue(all(q == QUERY for q, _ in self.inference.calls))
+        # Only the cold variant clears the model cache, once per repetition.
+        self.assertEqual(self.inference.cache_clears, 3)
 
     def test_the_order_is_reproducible_from_the_seed(self):
         orders = []
@@ -87,6 +99,10 @@ class OverheadScenarioTests(OverheadTestCase):
         _, result = self.run_scenario()
         for row in read_csv(result.repetitions_path):
             v = [float(row[f"v{i}_ms"]) for i in range(4)]
+            cold = float(row["v0_cold_ms"])
+            self.assertAlmostEqual(float(row["d_load_ms"]), cold - v[0], places=9)
+            # The fake loads for 3 ms whenever its cache was cleared.
+            self.assertGreater(cold - v[0], 2.0)
             self.assertAlmostEqual(float(row["d_hash_ms"]), v[1] - v[0], places=9)
             self.assertAlmostEqual(float(row["d_store_ms"]), v[2] - v[1], places=9)
             self.assertAlmostEqual(float(row["d_audit_ms"]), v[3] - v[2], places=9)
@@ -111,7 +127,7 @@ class OverheadScenarioTests(OverheadTestCase):
             self.assertEqual(salts.hashes(QUERY, "positive"),
                              (normalize_hash(call.args[1]), normalize_hash(call.args[2])))
         measured = [r for r in read_csv(result.raw_path)
-                    if r["warmup"] == "False" and r["variant"] != "V0"]
+                    if r["warmup"] == "False" and r["variant"] not in ("V0", "V0c")]
         self.assertTrue(all(float(r["salt_store_ms"]) > 0 for r in measured))
 
     def test_the_audit_payload_has_a_constant_size(self):
