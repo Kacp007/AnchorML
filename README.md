@@ -6,11 +6,12 @@ blockchain. It is a research tool at an early (alpha) stage.
 - **Models:** a trained model (scikit-learn or Hugging Face Transformers) is
   fingerprinted with SHA-256. It is described by a provenance manifest
   (dataset, parameters, metrics) and registered on chain.
-- **Inferences:** each inference stores the hashes of its query and answer on
-  chain, one record per inference or many records under one Merkle root.
-- **Later checks:** anyone holding the model, the manifest or the original
-  query and answer can recompute the hashes and compare them with what the
-  chain holds.
+- **Inferences:** each inference stores salted hashes of its query and
+  answer on chain, one record per inference or many records under one Merkle
+  root. The salts stay off-chain, in `record-salts/<network>/`.
+- **Later checks:** anyone holding the model, the manifest, or the original
+  query and answer with their salts can recompute the hashes and compare
+  them with what the chain holds.
 
 It has three parts:
 
@@ -182,6 +183,12 @@ anchor-ml infer --backend local --local-model text_clf_v1.0.0.joblib --model-id 
 anchor-ml verify --record-id 1 -i "A great film." -o "positive"
 ```
 
+`verify` and `verify-proof` find a record's salts in `record-salts/<network>/`
+by the record's input hash. To check a record from another machine, pass the
+salts its owner disclosed with `--input-salt` and `--output-salt` (`infer`
+prints them). Without its salt file a record cannot be checked, so back the
+folder up together with `batches/`.
+
 `anchor-ml COMMAND --help` lists every option.
 
 ## Measurements
@@ -199,6 +206,7 @@ anchor-ml --network bench measure run tx_matrix
 anchor-ml --network bench measure run sequential
 anchor-ml --network bench measure run batched
 anchor-ml --network bench measure run overhead
+anchor-ml --network bench measure run hashing --artifact models/localhost/matrix_distilbert_s400_v1.0.0
 ```
 
 | Scenario | Measures |
@@ -207,16 +215,18 @@ anchor-ml --network bench measure run overhead
 | `sequential` | Series of k `storeRecord` transactions, one after another |
 | `batched` | k records under one Merkle root: root gas, gas per record, tree and proof times |
 | `overhead` | One inference with no audit, with hashing, with a stored record and with an audit record |
+| `hashing` | SHA-256 of files read from disk, cold (evicted from the page cache) and warm; needs no chain |
 
 Common options of `measure run`:
 
 | Option | Meaning |
 |---|---|
 | `--reps N` | Repetitions of every cell |
-| `--k 1,10,100,1000` | Series or batch sizes (`sequential`, `batched`) |
+| `--k 1,10,100,1000` | Series or batch sizes (`sequential`, `batched`); file sizes in MiB (`hashing`) |
 | `--seed S` | Reproduce the cell order and synthetic data of a run |
 | `--warmup N` | Unmeasured warm-up runs |
-| `--artifact PATH` | Model to measure (`overhead`, repeatable) |
+| `--artifact PATH` | Model to measure (`overhead`, `hashing`; repeatable) |
+| `--purge file\|standby` | `hashing`: how a cold read evicts files from the page cache (`standby` needs an administrator shell on Windows) |
 | `--model-id N` | Use a registered model instead of registering one |
 | `--no-snapshot` | On `bench`: do not reset the chain to a snapshot before every cell |
 | `--dry-run` | Check the setup and estimate the cost, send nothing |
@@ -229,8 +239,11 @@ them on the same network first, or pass `--artifact`:
 anchor-ml --network bench training-matrix --only S2 --only H1
 ```
 
-Results are CSV files in `benchmark-results/<network>/`. A restart gives
-`bench` a fresh, empty chain; deploy again after it:
+Results are CSV files in `benchmark-results/<network>/` (not tracked). The
+measurement set behind the published results is archived in
+[`results/`](results/README.md), with a description of every file and column.
+
+A restart gives `bench` a fresh, empty chain; deploy again after it:
 
 ```powershell
 docker compose restart anvil-bench

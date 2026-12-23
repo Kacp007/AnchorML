@@ -218,6 +218,8 @@ class StatePaths:
     benchmark_results: StateDir
     # Batch files (leaves of anchored Merkle batches).
     batches: StateDir
+    # Salts of inference records, one file per record, keyed by input hash.
+    record_salts: StateDir
 
 
 @dataclass(frozen=True)
@@ -247,6 +249,13 @@ class ResultsNaming:
     def scenario_cumulative(self, scenario: str) -> Path:
         return self._file(f"{scenario}.csv")
 
+    # One row per run: the network, the host and the run's parameters.
+    def scenario_run(self, scenario: str, run_id: str) -> Path:
+        return self._file(f"{scenario}_{run_id}_run.csv")
+
+    def scenario_runs(self, scenario: str) -> Path:
+        return self._file(f"{scenario}_runs.csv")
+
     def tx_matrix_raw(self, run_id: str) -> Path:
         return self.scenario_raw("tx_matrix", run_id)
 
@@ -273,6 +282,12 @@ class ResultsNaming:
 
     def benchmark_cumulative(self) -> Path:
         return self._file("benchmark.csv")
+
+    def benchmark_run(self, run_id: str) -> Path:
+        return self._file(f"benchmark_{run_id}_run.csv")
+
+    def benchmark_runs(self) -> Path:
+        return self._file("benchmark_runs.csv")
 
 
 
@@ -423,6 +438,7 @@ def resolve_context(
         training_params=state("TRAINING_PARAMS_DIR", "training-params"),
         benchmark_results=state("BENCHMARK_RESULTS_DIR", "benchmark-results"),
         batches=state("BATCHES_DIR", "batches"),
+        record_salts=state("RECORD_SALTS_DIR", "record-salts"),
     )
     results = ResultsNaming(profile.key, state_paths.benchmark_results.primary)
     tx = TxSettings(

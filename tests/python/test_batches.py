@@ -14,6 +14,7 @@ from anchor_ml.anchoring.batches import (
 )
 from anchor_ml.chain import BlockchainService, TxReceiptInfo
 from anchor_ml.core.hashing import sha256_text
+from anchor_ml.integrity.record_salts import salt_record, save_salts
 from fake_chain import FakeBatchStore, FakeProject, FakeProvider, fake_web3, rpc_error
 from anchor_ml.anchoring.merkle import to_hex
 
@@ -237,8 +238,12 @@ class VerifyProofCommandTests(BatchTestCase):
 
     def setUp(self):
         super().setUp()
-        anchor_batch(self.bc, 9, [BatchRecordRef(i, sha256_text(q), sha256_text(a))
-                                  for i, (q, a) in enumerate(_texts(5))])
+        # Records as the app makes them: salted hashes, salts in the store.
+        self.salted = [salt_record(q, a) for q, a in _texts(5)]
+        for record in self.salted:
+            save_salts(self.ctx.state.record_salts, record, model_id=9)
+        anchor_batch(self.bc, 9, [BatchRecordRef(i, r.input_hash, r.output_hash)
+                                  for i, r in enumerate(self.salted)])
 
     def invoke(self, *args):
         with self.Config.using(self.ctx), \
@@ -253,11 +258,42 @@ class VerifyProofCommandTests(BatchTestCase):
         self.assertIn("on chain:        VERIFIED", result.stdout)
 
     def test_hashes_are_verified_too(self):
+        record = self.salted[4]
         result = self.invoke("--batch-id", "1", "--index", "4",
-                             "--input-hash", sha256_text("query 4"),
-                             "--output-hash", "0x" + sha256_text("answer 4"))
+                             "--input-hash", record.input_hash,
+                             "--output-hash", "0x" + record.output_hash)
         self.assertEqual(result.exit_code, 0, result.output)
         self.assertIn("on chain:        VERIFIED", result.stdout)
+
+    def test_unsalted_hashes_of_the_texts_fail(self):
+        result = self.invoke("--batch-id", "1", "--index", "4",
+                             "--input-hash", sha256_text("query 4"),
+                             "--output-hash", sha256_text("answer 4"))
+        self.assertEqual(result.exit_code, 1, result.output)
+        self.assertIn("on chain:        FAILED", result.stdout)
+
+    def test_disclosed_salts_verify_without_the_salt_store(self):
+        for path in self.ctx.state.record_salts.glob("salt_*.json"):
+            path.unlink()
+        salts = self.salted[1].salts
+        result = self.invoke("--batch-id", "1", "--index", "1", "-i", "query 1", "-o", "answer 1",
+                             "--input-salt", salts.input_hex, "--output-salt", "0x" + salts.output_hex)
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertIn("on chain:        VERIFIED", result.stdout)
+
+    def test_a_missing_salt_file_is_a_clear_error(self):
+        for path in self.ctx.state.record_salts.glob("salt_*.json"):
+            path.unlink()
+        result = self.invoke("--batch-id", "1", "--index", "1", "-i", "query 1", "-o", "answer 1")
+        self.assertEqual(result.exit_code, 1)
+        self.assertIn("No salt file", result.output)
+        self.assertNotIn("VERIFIED", result.output)
+
+    def test_one_salt_alone_is_refused(self):
+        result = self.invoke("--batch-id", "1", "--index", "1", "-i", "query 1", "-o", "answer 1",
+                             "--input-salt", self.salted[1].salts.input_hex)
+        self.assertEqual(result.exit_code, 2)
+        self.assertIn("both --input-salt and --output-salt", result.output)
 
     def test_a_wrong_answer_fails_with_exit_code_1(self):
         result = self.invoke("--batch-id", "1", "--index", "2", "-i", "query 2", "-o", "answer 3")

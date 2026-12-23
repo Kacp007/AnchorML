@@ -31,6 +31,7 @@ class TrainingResult:
 
     model_path: str
     model_hash: str
+    # sha256_json(dataset), see training/data.py:dataset_fingerprint.
     dataset_hash: str
     training_params: Dict[str, Any]
     training_params_hash: str
@@ -46,6 +47,8 @@ class TrainingResult:
     artifact_uri: str = ""
     metrics: Dict[str, float] = field(default_factory=dict)
     label_map: Optional[Dict[int, str]] = None
+    # Dataset descriptor: source and per-split row counts and hashes.
+    dataset: Optional[Dict[str, Any]] = None
     training_total_ms: float = 0.0
     training_started_at: str = ""
     training_completed_at: str = ""

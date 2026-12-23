@@ -96,13 +96,12 @@ class SnapshotRunTests(BenchTestCase):
                                              "eth_sendRawTransaction"] * 2 * len(CELLS))
         snapshot_ids = [hex(i) for i in range(2 * len(CELLS) + 1)]
         self.assertEqual([p[0] for m, p in steps if m == "evm_revert"], snapshot_ids[:-1])
-        rows = read_csv(result.summary_path)
-        self.assertEqual({r["evm_snapshots"] for r in rows}, {"per_visit"})
+        self.assertEqual(read_csv(result.run_path)[0]["evm_snapshots"], "per_visit")
 
     def test_no_snapshot_leaves_the_chain_alone(self):
         _, result = self.run_scenario(repetitions=1, evm_snapshots=False)
         self.assertEqual({m for m, _ in self.chain_steps()}, {"eth_sendRawTransaction"})
-        self.assertEqual({r["evm_snapshots"] for r in result.summary}, {"off"})
+        self.assertEqual(read_csv(result.run_path)[0]["evm_snapshots"], "off")
 
     def test_a_refused_revert_aborts_the_run(self):
         self.provider.handlers["evm_revert"] = lambda p: False
@@ -146,7 +145,7 @@ class LocalhostRunTests(BenchTestCase):
     def test_the_app_node_is_never_reverted(self):
         _, result = self.run_scenario(repetitions=1)
         self.assertNotIn("evm_snapshot", self.provider.methods())
-        self.assertEqual({r["evm_snapshots"] for r in result.summary}, {"off"})
+        self.assertEqual(read_csv(result.run_path)[0]["evm_snapshots"], "off")
 
 
 class ProbeCountTests(BenchTestCase):

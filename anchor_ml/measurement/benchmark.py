@@ -8,10 +8,9 @@ A quick suite over the main subsystems, run in this order:
 3. inference latency without a chain write;
 4. the end-to-end pipeline: inference, hashing and ``storeRecord``.
 
-Its measurement code is kept as it was before the scenario harness
-(``anchor-ml measure``) existed, so new runs stay comparable with results
-measured with it earlier. It is not a harness scenario, and its numbers do not
-compare with the scenarios' (XI-XIV):
+Its calls are pinned, so its results stay comparable between versions of
+the app. It is not a harness scenario (``anchor-ml measure``), and its numbers
+do not compare with the scenarios':
 
 * a transaction time is the whole ``BlockchainService`` call (gas estimation,
   signing, sending and polling for the receipt), timed around the call, not
@@ -23,7 +22,9 @@ Results go to ``benchmark-results/<network>/``:
 
 * ``<network>_benchmark_<run>_raw.csv``      one row per iteration
 * ``<network>_benchmark_<run>_summary.csv``  one row per benchmark
+* ``<network>_benchmark_<run>_run.csv``      the host and the network, one row
 * ``<network>_benchmark.csv``                the summary rows of every run
+* ``<network>_benchmark_runs.csv``           the run rows of every run
 """
 
 import logging
@@ -333,7 +334,9 @@ RESULT_COLUMNS = [
     "max_gas", "avg_cost_gwei",
 ]
 HARDWARE_COLUMNS = list(EnvironmentInfo.__dataclass_fields__)
-SUMMARY_COLUMNS = ["run_id", "started_at"] + RESULT_COLUMNS + HARDWARE_COLUMNS + NETWORK_COLUMNS
+SUMMARY_COLUMNS = ["run_id"] + RESULT_COLUMNS
+# One row per run: the host and the network, joined to the summary by run_id.
+RUN_COLUMNS = ["run_id", "started_at"] + HARDWARE_COLUMNS + NETWORK_COLUMNS
 RAW_COLUMNS = ["run_id", "group", "name", "iteration", "size_kb", "time_ms", "gas_used",
                "tx_cost_wei"]
 
@@ -374,12 +377,13 @@ def summary_rows(
     network: Dict[str, Any],
     results: List[Tuple[str, BenchmarkResult]],
 ) -> List[Dict[str, Any]]:
-    """One row per benchmark, with the host and the network it ran on."""
-    return [
-        {**hardware, **network, "run_id": run_id, "started_at": started_at, "group": group,
-         **result.as_dict()}
-        for group, result in results
-    ]
+    """One row per benchmark; the host and the network are in the run file."""
+    return [{"run_id": run_id, "group": group, **result.as_dict()} for group, result in results]
+
+
+def run_row(run_id: str, started_at: str, hardware: Dict[str, Any],
+            network: Dict[str, Any]) -> Dict[str, Any]:
+    return {**hardware, **network, "run_id": run_id, "started_at": started_at}
 
 
 def write_results(
@@ -390,10 +394,13 @@ def write_results(
     network: Dict[str, Any],
     results: List[Tuple[str, BenchmarkResult]],
 ) -> Dict[str, Path]:
-    """Write the raw and summary CSVs of one run and append to the cumulative file."""
+    """Write the raw, summary and run CSVs of one run and append to the cumulative files."""
     summary = summary_rows(run_id, started_at, hardware, network, results)
+    run = [run_row(run_id, started_at, hardware, network)]
     return {
         "raw": write_csv(ctx.results.benchmark_raw(run_id), RAW_COLUMNS, raw_rows(run_id, results)),
         "summary": write_csv(ctx.results.benchmark_summary(run_id), SUMMARY_COLUMNS, summary),
+        "run": write_csv(ctx.results.benchmark_run(run_id), RUN_COLUMNS, run),
         "cumulative": append_csv(ctx.results.benchmark_cumulative(), SUMMARY_COLUMNS, summary),
+        "runs": append_csv(ctx.results.benchmark_runs(), RUN_COLUMNS, run),
     }

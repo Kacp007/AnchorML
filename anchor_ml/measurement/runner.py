@@ -4,7 +4,7 @@ The measurement harness: one runner for every scenario.
 A **scenario** declares its **cells** (a parameter and a size ``k``), its
 metrics and how to run one **repetition** of a cell. The runner does the rest:
 
-1. describe the network (every summary row carries the description);
+1. describe the network (written to the run file, one row per run);
 2. start the finality tracker on networks with ``safe``/``finalized`` tags;
 3. the scenario's setup, then its warm-up (unmeasured);
 4. on a profile with ``evm_snapshots`` (the measurement node), an
@@ -20,8 +20,11 @@ metrics and how to run one **repetition** of a cell. The runner does the rest:
 6. wait for finality of the measured transactions;
 7. summarise with ``core.stats``: one row per (cell, metric), plus per cell
    with transactions a ``drift`` row: the OLS slope of ``inclusion_ms`` on
-   ``stored_records``, in ms per 1,000 records;
-8. write the CSVs named by ``ctx.results``.
+   ``stored_records``, in ms per 1,000 records. Metrics the run cannot
+   measure on its own are left out: safe and finality times with instant
+   finality (they equal inclusion), ``inclusion_block_s`` with snapshots;
+8. write the CSVs named by ``ctx.results``: raw, repetitions, summary and
+   the run file (parameters, network, host), joined by ``run_id``.
 
 Metrics are **repetition-level** (one value per repetition, e.g. time per
 record of a whole series) or **unit-level** (one value per unit inside a
@@ -29,9 +32,9 @@ repetition, e.g. per transaction). Unit-level values are read when the run
 ends, after the finality wait, so a transaction's finality time is included;
 a repetition-level value given as a callable is read then too.
 
-Any exception aborts the run: partial raw, repetition and summary files are
-written, the reason (redacted) goes into ``incomplete``, and the cumulative
-file is left alone. A finality timeout is handled the same way, except that
+Any exception aborts the run: partial raw, repetition, summary and run files
+are written, the reason (redacted) goes into the run file's ``incomplete``,
+and the cumulative files are left alone. A finality timeout is handled the same way, except that
 every unit was measured.
 """
 
@@ -48,8 +51,8 @@ from anchor_ml.chain import ReceiptTimeout
 from anchor_ml.core.context import ResultsNaming
 from anchor_ml.core.csvio import append_csv, write_csv
 from anchor_ml.core.networks import FinalityMode
-from anchor_ml.core.stats import format_pm, ols_slope, summarize
-from anchor_ml.measurement.environment import describe_network, NETWORK_COLUMNS
+from anchor_ml.core.stats import ols_slope, summarize
+from anchor_ml.measurement.environment import NETWORK_COLUMNS, describe_network, describe_offline
 from anchor_ml.measurement.finality import FinalityTracker
 from anchor_ml.measurement.preflight import PlannedCall, preflight
 from anchor_ml.measurement.probe import TxProbe
@@ -61,12 +64,20 @@ UNIT = "unit"
 DRIFT = "drift"
 DRIFT_METRIC = "inclusion_ms_per_1000_records"
 
-SUMMARY_COLUMNS = (
-    ["run_id", "scenario", "subject", "param", "k", "level", "metric", "unit", "n",
-     "mean", "sd", "mean_pm_sd", "median", "p95", "min", "max", "note"]
+SUMMARY_COLUMNS = [
+    "run_id", "scenario", "subject", "param", "k", "level", "metric", "unit", "n",
+    "mean", "sd", "median", "p95", "min", "max", "note",
+]
+# The run file: one row per run, joined to the summary by run_id.
+RUN_COLUMNS = (
+    ["run_id", "scenario", "repetitions", "warmup", "seed", "started_at", "finished_at",
+     "incomplete"]
     + list(NETWORK_COLUMNS)
-    + ["repetitions", "warmup", "seed", "started_at", "finished_at", "incomplete"]
 )
+# Metrics a run cannot tell apart from inclusion (instant finality) or cannot
+# measure at all (EVM snapshots rewind the block clock); they are left out.
+SAME_AS_INCLUSION = ("safe_ms", "finality_ms")
+NEEDS_BLOCK_CLOCK = ("inclusion_block_s",)
 # Leading columns of raw and repetition rows.
 CELL_COLUMNS = ["run_id", "scenario", "subject", "param", "k", "repetition"]
 
@@ -147,6 +158,12 @@ class Scenario:
     key: str = ""
     subject: str = ""
     default_repetitions: int = 30
+    # False for a scenario that never talks to the chain (e.g. hashing files):
+    # no preflight, snapshots, record counts or finality tracking.
+    uses_chain: bool = True
+    # Extra summary columns, filled from environment() after setup (e.g. the
+    # host of a local measurement).
+    environment_columns: Sequence[str] = ()
     # Unmeasured runs before the first repetition (per cell or per scenario,
     # as the scenario defines its warm-up); reported in the summary.
     warmup_runs: int = 0
@@ -168,6 +185,10 @@ class Scenario:
 
     def setup(self, probe: TxProbe, log: Callable[[str], None]) -> None:
         """Unmeasured preparation (e.g. registering the model records refer to)."""
+
+    def environment(self) -> Dict[str, Any]:
+        """Values of :attr:`environment_columns`, read after setup."""
+        return {}
 
     def warmup(self, probe: TxProbe,
                log: Callable[[str], None]) -> List[Tuple[Optional[Cell], Any]]:
@@ -224,7 +245,9 @@ class RunResult:
     raw_path: Optional[Path] = None
     repetitions_path: Optional[Path] = None
     summary_path: Optional[Path] = None
+    run_path: Optional[Path] = None
     cumulative_path: Optional[Path] = None
+    runs_path: Optional[Path] = None
     started_at: str = ""
     finished_at: str = ""
     # Fatal stop (any exception, interrupt): partial results.
@@ -279,9 +302,11 @@ class Runner:
         self.network_options = dict(network_nodes=network_nodes,
                                     network_nodes_source=network_nodes_source,
                                     block_sample=block_sample)
-        self.use_tracker = track_finality and self.profile.finality_mode is FinalityMode.TAG
+        chain = scenario.uses_chain
+        self.use_tracker = (chain and track_finality
+                            and self.profile.finality_mode is FinalityMode.TAG)
         # Only where the profile allows it, never on a public network.
-        self.use_snapshots = (evm_snapshots and self.profile.evm_snapshots
+        self.use_snapshots = (chain and evm_snapshots and self.profile.evm_snapshots
                               and not self.profile.is_public)
         self.tracker = FinalityTracker(bc.w3, self.profile.finality_poll_s)
         self.probe = TxProbe(
@@ -300,6 +325,8 @@ class Runner:
         return preflight(self.bc, self.scenario.planned_calls(self.repetitions))
 
     def describe_network(self) -> Dict[str, Any]:
+        if not self.scenario.uses_chain:
+            return describe_offline(self.profile)
         return describe_network(self.bc.w3, self.profile, account=self.bc.address,
                                 rpc_url=self.bc.ctx.rpc_url, evm_snapshots=self.use_snapshots,
                                 **self.network_options)
@@ -323,10 +350,14 @@ class Runner:
             result.network = self.describe_network()
             if self.use_tracker:
                 self.tracker.start()
-            self.probe.count_stored_records()
+            chain = scenario.uses_chain
+            if chain:
+                self.probe.count_stored_records()
             scenario.setup(self.probe, self.log)
+            result.network.update(scenario.environment())
             # Setup may write outside the probe (e.g. registering a model).
-            self.probe.count_stored_records()
+            if chain:
+                self.probe.count_stored_records()
 
             current.update(phase="warmup", mark=len(self.probe.sent))
             if scenario.warmup_runs:
@@ -353,7 +384,8 @@ class Runner:
                         self.probe.fill_block_timestamps()
                         self._revert(snapshot)
                         snapshot = self._snapshot()
-                    self.probe.count_stored_records()
+                    if chain:
+                        self.probe.count_stored_records()
                     current.update(phase="measure", cell=cell, repetition=repetition,
                                    mark=len(self.probe.sent))
                     rep = scenario.run_repetition(
@@ -461,11 +493,10 @@ def drift_row(units: Sequence[Any]) -> Optional[Dict[str, Any]]:
             reason = "stored_records constant across the cell's transactions"
         else:
             reason = "fewer than 3 transactions with stored_records"
-        return {"n": len(pairs), "mean": None, "sd": None, "mean_pm_sd": "", "note": reason}
+        return {"n": len(pairs), "mean": None, "sd": None, "note": reason}
     slope, se, n = fit
     low, high = min(x for x, _ in pairs), max(x for x, _ in pairs)
     return {"n": n, "mean": slope * 1000, "sd": se * 1000,
-            "mean_pm_sd": format_pm(slope * 1000, se * 1000, 3),
             "note": (f"OLS slope of inclusion_ms on stored_records {low}-{high}; "
                      "sd = standard error")}
 
@@ -476,27 +507,18 @@ def build_summary(scenario: Scenario, cells: Sequence[Cell], result: RunResult) 
     rows = []
 
     def base(cell: Cell) -> Dict[str, Any]:
-        row: Dict[str, Any] = {
+        return {
             "run_id": result.run_id,
             "scenario": scenario.key,
             "subject": cell.subject or scenario.subject,
             "param": cell.param,
             "k": cell.k,
-            "repetitions": result.repetitions,
-            "warmup": scenario.warmup_runs,
-            "seed": result.seed,
-            "started_at": result.started_at,
-            "finished_at": result.finished_at,
-            "incomplete": result.incomplete or "",
         }
-        for col in NETWORK_COLUMNS:
-            row[col] = result.network.get(col, "")
-        return row
 
     for cell in cells:
         units = [u.payload for u in result.units if u.cell == cell and u.counted]
         reps = [r.result for r in result.records if r.cell == cell]
-        for metric in scenario.metrics:
+        for metric in measured_metrics(scenario, result.network):
             if metric.level == REPETITION:
                 values = [r.metrics.get(metric.name) for r in reps]
                 note = metric.note(reps) if metric.note else ""
@@ -512,7 +534,6 @@ def build_summary(scenario: Scenario, cells: Sequence[Cell], result: RunResult) 
                 "n": stats["n"],
                 **{k: _round(stats[k], metric.digits)
                    for k in ("mean", "sd", "median", "p95", "min", "max")},
-                "mean_pm_sd": format_pm(stats["mean"], stats["sd"], metric.digits),
                 "note": note,
             })
         drift = drift_row(units)
@@ -547,8 +568,39 @@ def raw_rows(scenario: Scenario, result: RunResult) -> List[Dict[str, Any]]:
     return rows
 
 
-def repetition_metrics(scenario: Scenario) -> List[Metric]:
-    return [m for m in scenario.metrics if m.level == REPETITION]
+def measured_metrics(scenario: Scenario, network: Dict[str, Any]) -> List[Metric]:
+    """The scenario's metrics without those this run cannot measure on its own.
+
+    With instant finality, safe and finality times equal the inclusion time;
+    with an EVM snapshot per visit, block timestamps are rewound.
+    """
+    skip = set()
+    if network.get("finality_mode") == FinalityMode.INSTANT.value:
+        skip.update(SAME_AS_INCLUSION)
+    if network.get("evm_snapshots") == "per_visit":
+        skip.update(NEEDS_BLOCK_CLOCK)
+    return [m for m in scenario.metrics if m.name not in skip]
+
+
+def repetition_metrics(scenario: Scenario, network: Dict[str, Any]) -> List[Metric]:
+    return [m for m in measured_metrics(scenario, network) if m.level == REPETITION]
+
+
+def run_row(scenario: Scenario, result: RunResult) -> Dict[str, Any]:
+    """The run file's one row: parameters, network and the scenario's environment."""
+    row: Dict[str, Any] = {
+        "run_id": result.run_id,
+        "scenario": scenario.key,
+        "repetitions": result.repetitions,
+        "warmup": scenario.warmup_runs,
+        "seed": result.seed,
+        "started_at": result.started_at,
+        "finished_at": result.finished_at,
+        "incomplete": result.incomplete or "",
+    }
+    for col in [*NETWORK_COLUMNS, *scenario.environment_columns]:
+        row[col] = result.network.get(col, "")
+    return row
 
 
 def repetition_rows(scenario: Scenario, result: RunResult) -> List[Dict[str, Any]]:
@@ -559,7 +611,7 @@ def repetition_rows(scenario: Scenario, result: RunResult) -> List[Dict[str, Any
         for column in scenario.repetition_columns:
             value = record.result.info.get(column)
             row[column] = "" if value is None else value
-        for metric in repetition_metrics(scenario):
+        for metric in repetition_metrics(scenario, result.network):
             value = record.result.metrics.get(metric.name)
             row[metric.name] = "" if value is None else value
         rows.append(row)
@@ -567,21 +619,26 @@ def repetition_rows(scenario: Scenario, result: RunResult) -> List[Dict[str, Any
 
 
 def write_results(scenario: Scenario, result: RunResult, results: ResultsNaming) -> RunResult:
-    """Per-run raw, repetition and summary CSVs; complete runs also go to the cumulative one."""
+    """Per-run raw, repetition, summary and run CSVs; complete runs also go to
+    the cumulative summary and runs files."""
     key = scenario.key
     raw_columns = list(scenario.raw_columns) or CELL_COLUMNS + ["warmup"]
     result.raw_path = write_csv(results.scenario_raw(key, result.run_id), raw_columns,
                                 raw_rows(scenario, result))
-    per_rep = repetition_metrics(scenario)
+    per_rep = repetition_metrics(scenario, result.network)
     if per_rep:
         result.repetitions_path = write_csv(
             results.scenario_repetitions(key, result.run_id),
             CELL_COLUMNS + ["position"] + list(scenario.repetition_columns)
             + [m.name for m in per_rep],
             repetition_rows(scenario, result))
+    run_columns = RUN_COLUMNS + list(scenario.environment_columns)
+    run = [run_row(scenario, result)]
     result.summary_path = write_csv(results.scenario_summary(key, result.run_id),
                                     SUMMARY_COLUMNS, result.summary)
+    result.run_path = write_csv(results.scenario_run(key, result.run_id), run_columns, run)
     if result.summary and not result.incomplete:
         result.cumulative_path = append_csv(results.scenario_cumulative(key),
                                             SUMMARY_COLUMNS, result.summary)
+        result.runs_path = append_csv(results.scenario_runs(key), run_columns, run)
     return result

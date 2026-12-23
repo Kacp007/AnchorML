@@ -67,9 +67,10 @@ class TxMatrixRunTests(TxMatrixTestCase):
         self.assertEqual({r["metric"] for r in drift}, {"inclusion_ms_per_1000_records"})
         gas = [r for r in rows if r["metric"] == "gas_used"]
         self.assertEqual({r["n"] for r in gas}, {"2"})
-        safe = next(r for r in rows if r["metric"] == "safe_ms")
-        self.assertEqual(safe["note"], "instant")
-        self.assertEqual(safe["network"], "localhost")
+        # Instant finality: safe and finality times would repeat inclusion.
+        self.assertFalse({"safe_ms", "finality_ms"} & {r["metric"] for r in rows})
+        self.assertIn("inclusion_block_s", {r["metric"] for r in rows})
+        self.assertEqual(read_csv(result.run_path)[0]["network"], "localhost")
 
     def test_operations_are_interleaved(self):
         result = self.run_matrix(ops=tuple(Operation), model_id=7, repetitions=6)
@@ -91,7 +92,7 @@ class TxMatrixRunTests(TxMatrixTestCase):
         self.assertIn("nonce too low", result.aborted)
         self.assertFalse(self.ctx.results.tx_matrix_cumulative().exists())
         self.assertEqual(len(read_csv(result.raw_path)), 2)
-        self.assertIn("nonce too low", read_csv(result.summary_path)[0]["incomplete"])
+        self.assertIn("nonce too low", read_csv(result.run_path)[0]["incomplete"])
 
     def test_an_inclusion_timeout_keeps_the_stuck_transaction(self):
         self.provider.handlers["eth_getTransactionReceipt"] = lambda p: None
@@ -148,7 +149,7 @@ class TxMatrixRunTests(TxMatrixTestCase):
         self.assertIsNone(result.aborted)
         self.assertIn("finality timeout", result.incomplete)
         self.assertEqual(len(read_csv(result.raw_path)), 2)
-        self.assertIn("finality timeout", read_csv(result.summary_path)[0]["incomplete"])
+        self.assertIn("finality timeout", read_csv(result.run_path)[0]["incomplete"])
         self.assertIsNone(result.cumulative_path)
         self.assertFalse(ctx.results.tx_matrix_cumulative().exists())
 
@@ -161,7 +162,7 @@ class TxMatrixRunTests(TxMatrixTestCase):
         self.provider.handlers["eth_sendRawTransaction"] = send
         result = self.run_matrix(self.service(ctx, self.provider), warmup=0, repetitions=1)
         self.assertNotIn("SECRET99", result.aborted)
-        self.assertNotIn("SECRET99", read_csv(result.summary_path)[0]["incomplete"])
+        self.assertNotIn("SECRET99", read_csv(result.run_path)[0]["incomplete"])
 
 
 class ResultFileTests(TxMatrixTestCase):

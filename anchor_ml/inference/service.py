@@ -1,9 +1,10 @@
 """
 InferenceService -- thin orchestrator that delegates to registered backends,
-hashes I/O, and optionally stores on-chain.
+hashes I/O with fresh salts, and optionally stores on-chain.
 """
 
 import logging
+from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional
 
@@ -14,19 +15,43 @@ import anchor_ml.inference.huggingface_seq2seq  # noqa: F401
 import anchor_ml.inference.openai_backend  # noqa: F401
 import anchor_ml.inference.sklearn_backend  # noqa: F401
 from anchor_ml.core.config import Config
-from anchor_ml.core.hashing import sha256_text
+from anchor_ml.core.context import StateDir
+from anchor_ml.inference import model_cache
 from anchor_ml.inference import registry as _reg
 from anchor_ml.inference.base import InferenceResult, load_task_type
+from anchor_ml.integrity.record_salts import (
+    RecordSalts,
+    record_hashes,
+    salt_record,
+    save_salts,
+)
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class RecordCheck:
+    """A stored record checked against texts: the recomputed hashes and the
+    chain's verdict (``verifyRecord``)."""
+
+    record: object
+    input_hash: str
+    output_hash: str
+    passed: bool
 
 
 class InferenceService:
     """Public API -- drop-in replacement for the old monolith."""
 
-    def __init__(self, blockchain_service=None):
+    def __init__(self, blockchain_service=None, *, salt_store: Optional[StateDir] = None):
         self._blockchain = blockchain_service
         self._backend_cache: dict = {}
+        self._salt_store = salt_store
+
+    @property
+    def salt_store(self) -> StateDir:
+        """Where record salts are kept: the active network's, unless given."""
+        return self._salt_store or Config.CONTEXT.state.record_salts
 
     def infer(
         self,
@@ -54,7 +79,13 @@ class InferenceService:
         local_model_path: str = "",
         openai_model: Optional[str] = None,
     ) -> InferenceResult:
-        """Answer *query*, hash both texts and, if asked, anchor the record."""
+        """Answer *query*, hash both texts with fresh salts and, if asked,
+        anchor the record.
+
+        The salt file is written before any transaction exists, also when
+        *store_on_chain* is False: the app's wallet path signs the record
+        afterwards, and the chain alone cannot give the salts back.
+        """
         answer = self.infer(
             query,
             backend=backend,
@@ -63,33 +94,55 @@ class InferenceService:
             openai_model=openai_model,
         )
 
-        input_hash = sha256_text(query)
-        output_hash = sha256_text(answer)
+        salted = salt_record(query, answer)
+        save_salts(self.salt_store, salted, model_id=model_id)
 
         tx_hash = None
         record_id = None
         if store_on_chain and self._blockchain:
-            result = self._blockchain.store_inference(model_id, input_hash, output_hash)
+            result = self._blockchain.store_inference(model_id, salted.input_hash, salted.output_hash)
             tx_hash = result["tx_hash"]
             record_id = result["record_id"]
 
         return InferenceResult(
             question=query,
             answer=answer,
-            input_hash=input_hash,
-            output_hash=output_hash,
+            input_hash=salted.input_hash,
+            output_hash=salted.output_hash,
             tx_hash=tx_hash,
             record_id=record_id,
+            input_salt=salted.salts.input_hex,
+            output_salt=salted.salts.output_hex,
         )
+
+    def check(
+        self, record_id: int, original_query: str, original_answer: str,
+        salts: Optional[RecordSalts] = None,
+    ) -> RecordCheck:
+        """Recompute record *record_id*'s hashes from its texts and ask the chain.
+
+        *salts* as disclosed by the record's owner; by default they are looked
+        up by the record's stored input hash (``SaltNotFound`` if absent).
+        """
+        if not self._blockchain:
+            raise RuntimeError("Blockchain service not configured")
+        record = self._blockchain.get_inference(int(record_id))
+        input_hash, output_hash = record_hashes(
+            self.salt_store, original_query, original_answer, record.input_hash, salts)
+        passed = self._blockchain.verify_inference(record_id, input_hash, output_hash)
+        return RecordCheck(record, input_hash, output_hash, bool(passed))
 
     def verify(
         self, record_id: int, original_query: str, original_answer: str,
+        salts: Optional[RecordSalts] = None,
     ) -> bool:
-        if not self._blockchain:
-            raise RuntimeError("Blockchain service not configured")
-        input_hash = sha256_text(original_query)
-        output_hash = sha256_text(original_answer)
-        return self._blockchain.verify_inference(record_id, input_hash, output_hash)
+        return self.check(record_id, original_query, original_answer, salts).passed
+
+    @staticmethod
+    def clear_model_cache() -> None:
+        """Forget every loaded local model: the next local inference loads
+        its model from disk again (``inference/model_cache.py``)."""
+        model_cache.clear()
 
     @staticmethod
     def list_local_models() -> List[str]:

@@ -162,7 +162,8 @@ class StatePathTests(ContextTestCase):
     def test_state_is_namespaced_by_network(self):
         local = self.ctx("localhost").state
         public = self.ctx("baseSepolia").state
-        for kind in ("models", "manifests", "training_params", "benchmark_results", "batches"):
+        for kind in ("models", "manifests", "training_params", "benchmark_results", "batches",
+                     "record_salts"):
             a, b = getattr(local, kind).primary, getattr(public, kind).primary
             self.assertNotEqual(a, b, kind)
             self.assertEqual(a.name, "localhost")

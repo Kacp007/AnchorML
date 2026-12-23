@@ -1,0 +1,15 @@
+﻿run_id,scenario,subject,param,k,level,metric,unit,n,mean,sd,median,p95,min,max,note
+20261223T151826Z,tx_matrix,,registerModel,1,unit,gas_used,gas,50,457600.92,7.114,457605.0,457605.0,457581.0,457605.0,
+20261223T151826Z,tx_matrix,,registerModel,1,unit,cost_eth,ETH,50,2.746e-06,0.0,2.746e-06,2.746e-06,2.745e-06,2.747e-06,
+20261223T151826Z,tx_matrix,,registerModel,1,unit,inclusion_ms,ms,50,138.252,41.518,135.572,227.375,38.719,233.912,
+20261223T151826Z,tx_matrix,,registerModel,1,unit,inclusion_block_s,s,50,-0.043,0.307,0.146,0.255,-0.625,0.313,
+20261223T151826Z,tx_matrix,,registerModel,1,unit,safe_ms,ms,50,75683.371,30589.734,75439.899,125357.274,26204.523,129641.656,tag
+20261223T151826Z,tx_matrix,,registerModel,1,unit,finality_ms,ms,50,1002445.854,29422.07,1002311.517,1046991.791,952186.663,1051346.848,
+20261223T151826Z,tx_matrix,,registerModel,1,drift,inclusion_ms_per_1000_records,ms,50,-173.56,204.004,,,,,OLS slope of inclusion_ms on stored_records 210-308; sd = standard error
+20261223T151826Z,tx_matrix,,storeRecord,1,unit,gas_used,gas,50,152208.4,7.762,152212.0,152212.0,152176.0,152212.0,
+20261223T151826Z,tx_matrix,,storeRecord,1,unit,cost_eth,ETH,50,9.13e-07,0.0,9.13e-07,9.13e-07,9.13e-07,9.13e-07,
+20261223T151826Z,tx_matrix,,storeRecord,1,unit,inclusion_ms,ms,50,142.24,43.897,135.819,225.185,41.288,237.991,
+20261223T151826Z,tx_matrix,,storeRecord,1,unit,inclusion_block_s,s,50,-0.058,0.308,0.148,0.249,-0.62,0.261,
+20261223T151826Z,tx_matrix,,storeRecord,1,unit,safe_ms,ms,50,77718.239,30690.014,76939.685,127383.003,27217.062,131758.347,tag
+20261223T151826Z,tx_matrix,,storeRecord,1,unit,finality_ms,ms,50,1002351.638,29440.705,1002228.703,1046952.641,953187.595,1052345.824,
+20261223T151826Z,tx_matrix,,storeRecord,1,drift,inclusion_ms_per_1000_records,ms,50,-30.404,217.219,,,,,OLS slope of inclusion_ms on stored_records 209-307; sd = standard error

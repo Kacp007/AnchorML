@@ -37,7 +37,7 @@ def _name_list(_ctx, _param, text: Optional[str]) -> Optional[List[str]]:
 
 @cli.group()
 def measure():
-    """Measurement scenarios (XI-XIV) -> CSV in benchmark-results/<network>/."""
+    """Measurement scenarios -> CSV in benchmark-results/<network>/."""
 
 
 @measure.command("list")
@@ -54,10 +54,11 @@ def list_scenarios():
 @click.option("--reps", type=click.IntRange(min=1), default=None,
               help="Repetitions of every cell (default: the scenario's).")
 @click.option("--k", "ks", callback=_int_list, default=None,
-              help="Comma list of sizes, e.g. 1,10,100,1000 (default: the scenario's).")
+              help="Comma list of sizes, e.g. 1,10,100,1000 (default: the scenario's; "
+                   "hashing: synthetic file sizes in MiB).")
 @click.option("--artifact", "artifacts", type=click.Path(path_type=Path), multiple=True,
               help="Model artifact path, relative to the repo root (repeatable; "
-                   "overhead runs once per artifact).")
+                   "overhead runs once per artifact, hashing measures each).")
 @click.option("--model-id", type=int, default=None,
               help="Existing model id to refer to (default: register one).")
 @click.option("--ops", callback=_name_list, default=None,
@@ -82,6 +83,9 @@ def list_scenarios():
                    "the chain state then grows over the run).")
 @click.option("--out-dir", type=click.Path(path_type=Path), default=None,
               help="Output directory (default benchmark-results/<network>).")
+@click.option("--purge", type=click.Choice(["file", "standby"]), default="file",
+              help="hashing only: how a cold read evicts the files from the page cache "
+                   "(standby: whole standby list, Windows, elevated shell).")
 @click.option("--dry-run", is_flag=True,
               help="Preflight, network description and cost estimate only.")
 @click.option("-y", "--yes", is_flag=True,
@@ -89,7 +93,7 @@ def list_scenarios():
 @click.pass_obj
 def run(obj, scenario, reps, ks, artifacts, model_id, ops, warmup, seed, no_finality,
         finality_timeout, inclusion_timeout, network_nodes, network_nodes_source,
-        block_sample, no_snapshot, out_dir, dry_run, yes):
+        block_sample, no_snapshot, purge, out_dir, dry_run, yes):
     """Run SCENARIO (see `anchor-ml measure list`)."""
     from anchor_ml.core.context import DeploymentError
     from anchor_ml.measurement.console import execute, runner_options
@@ -109,18 +113,19 @@ def run(obj, scenario, reps, ks, artifacts, model_id, ops, warmup, seed, no_fina
         bc = app.blockchain()
     except (ValueError, DeploymentError) as exc:
         raise click.ClickException(f"Cannot use {ctx.profile.key}: {ctx.redact(exc)}")
-    try:
-        check_inference_store(bc)
-    except Exception as exc:
-        raise click.ClickException(ctx.redact(exc))
-
-    options = ScenarioOptions(ks=ks, artifacts=list(artifacts), model_id=model_id, ops=ops)
+    options = ScenarioOptions(ks=ks, artifacts=list(artifacts), model_id=model_id, ops=ops,
+                              purge=purge)
     try:
         built = scenarios[scenario].build(bc, options)
     except (ValueError, OSError) as exc:
         raise click.ClickException(f"Cannot set up {scenario}: {ctx.redact(exc)}")
     # Some scenarios run once per artifact: one run (and file set) each.
     runs = built if isinstance(built, list) else [built]
+    if any(item.uses_chain for item in runs):
+        try:
+            check_inference_store(bc)
+        except Exception as exc:
+            raise click.ClickException(ctx.redact(exc))
     shared = runner_options(
         ctx, seed=seed, out_dir=out_dir, no_finality=no_finality,
         finality_timeout=finality_timeout, inclusion_timeout=inclusion_timeout,

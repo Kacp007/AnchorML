@@ -1,0 +1,49 @@
+﻿run_id,scenario,subject,param,k,level,metric,unit,n,mean,sd,median,p95,min,max,note
+20261223T142559Z,batched,,storeBatchRoot,1,repetition,root_gas,gas,30,151876.2,6.048,151879.0,151879.0,151855.0,151879.0,
+20261223T142559Z,batched,,storeBatchRoot,1,repetition,gas_per_record,gas,30,151876.2,6.048,151879.0,151879.0,151855.0,151879.0,
+20261223T142559Z,batched,,storeBatchRoot,1,repetition,cost_eth,ETH,30,0.00015657,1.2552e-05,0.000151902,0.000183401,0.000151867,0.000206345,
+20261223T142559Z,batched,,storeBatchRoot,1,repetition,inclusion_ms,ms,30,2.309,0.202,2.252,2.684,2.107,3.007,
+20261223T142559Z,batched,,storeBatchRoot,1,repetition,build_ms,ms,30,0.04,0.004,0.039,0.049,0.037,0.056,
+20261223T142559Z,batched,,storeBatchRoot,1,repetition,proof_gen_us,us,30,3.113,0.357,3.1,3.755,2.5,4.1,
+20261223T142559Z,batched,,storeBatchRoot,1,repetition,proof_bytes_mean,bytes,30,0.0,0.0,0.0,0.0,0.0,0.0,
+20261223T142559Z,batched,,storeBatchRoot,1,repetition,proof_bytes_max,bytes,30,0.0,0.0,0.0,0.0,0.0,0.0,
+20261223T142559Z,batched,,storeBatchRoot,1,repetition,verify_app_us,us,30,39.927,4.684,38.1,49.7,34.9,51.7,
+20261223T142559Z,batched,,storeBatchRoot,1,repetition,verify_chain_ms,ms,30,5.795,0.441,5.667,6.553,5.313,7.552,
+20261223T142559Z,batched,,storeBatchRoot,1,repetition,verify_gas,gas,30,34612.6,4.882,34615.0,34615.0,34603.0,34615.0,"eth_estimateGas, deepest leaf, standalone tx"
+20261223T142559Z,batched,,storeBatchRoot,1,drift,inclusion_ms_per_1000_records,ms,30,,,,,,,stored_records constant across the cell's transactions
+20261223T142559Z,batched,,storeBatchRoot,10,repetition,root_gas,gas,30,151876.6,5.811,151879.0,151879.0,151855.0,151879.0,
+20261223T142559Z,batched,,storeBatchRoot,10,repetition,gas_per_record,gas,30,15187.66,0.581,15187.9,15187.9,15185.5,15187.9,
+20261223T142559Z,batched,,storeBatchRoot,10,repetition,cost_eth,ETH,30,0.000156841,1.3136e-05,0.000151907,0.000180636,0.000151867,0.000214036,
+20261223T142559Z,batched,,storeBatchRoot,10,repetition,inclusion_ms,ms,30,2.262,0.213,2.216,2.582,2.025,3.164,
+20261223T142559Z,batched,,storeBatchRoot,10,repetition,build_ms,ms,30,0.173,0.021,0.166,0.187,0.159,0.275,
+20261223T142559Z,batched,,storeBatchRoot,10,repetition,proof_gen_us,us,30,0.996,0.165,0.9,1.27,0.78,1.36,
+20261223T142559Z,batched,,storeBatchRoot,10,repetition,proof_bytes_mean,bytes,30,108.8,0.0,108.8,108.8,108.8,108.8,
+20261223T142559Z,batched,,storeBatchRoot,10,repetition,proof_bytes_max,bytes,30,128.0,0.0,128.0,128.0,128.0,128.0,
+20261223T142559Z,batched,,storeBatchRoot,10,repetition,verify_app_us,us,30,30.713,6.319,27.825,43.347,25.64,45.18,
+20261223T142559Z,batched,,storeBatchRoot,10,repetition,verify_chain_ms,ms,30,5.492,0.828,5.274,6.432,4.941,9.558,
+20261223T142559Z,batched,,storeBatchRoot,10,repetition,verify_gas,gas,30,37652.0,12.905,37653.0,37666.65,37623.0,37680.0,"eth_estimateGas, deepest leaf, standalone tx"
+20261223T142559Z,batched,,storeBatchRoot,10,drift,inclusion_ms_per_1000_records,ms,30,,,,,,,stored_records constant across the cell's transactions
+20261223T142559Z,batched,,storeBatchRoot,100,repetition,root_gas,gas,30,151876.6,4.882,151879.0,151879.0,151867.0,151879.0,
+20261223T142559Z,batched,,storeBatchRoot,100,repetition,gas_per_record,gas,30,1518.766,0.049,1518.79,1518.79,1518.67,1518.79,
+20261223T142559Z,batched,,storeBatchRoot,100,repetition,cost_eth,ETH,30,0.000157233,1.4697e-05,0.000151906,0.000181758,0.000151867,0.000222813,
+20261223T142559Z,batched,,storeBatchRoot,100,repetition,inclusion_ms,ms,30,2.378,0.258,2.314,2.726,2.039,3.213,
+20261223T142559Z,batched,,storeBatchRoot,100,repetition,build_ms,ms,30,1.385,0.051,1.369,1.498,1.334,1.526,
+20261223T142559Z,batched,,storeBatchRoot,100,repetition,proof_gen_us,us,30,0.813,0.163,0.739,1.204,0.688,1.227,
+20261223T142559Z,batched,,storeBatchRoot,100,repetition,proof_bytes_mean,bytes,30,215.04,0.0,215.04,215.04,215.04,215.04,
+20261223T142559Z,batched,,storeBatchRoot,100,repetition,proof_bytes_max,bytes,30,224.0,0.0,224.0,224.0,224.0,224.0,
+20261223T142559Z,batched,,storeBatchRoot,100,repetition,verify_app_us,us,30,38.351,2.054,37.75,41.899,36.089,45.082,
+20261223T142559Z,batched,,storeBatchRoot,100,repetition,verify_chain_ms,ms,30,5.539,0.321,5.461,6.266,5.232,6.622,
+20261223T142559Z,batched,,storeBatchRoot,100,repetition,verify_gas,gas,30,39921.5,20.964,39927.0,39945.0,39879.0,39975.0,"eth_estimateGas, deepest leaf, standalone tx"
+20261223T142559Z,batched,,storeBatchRoot,100,drift,inclusion_ms_per_1000_records,ms,30,,,,,,,stored_records constant across the cell's transactions
+20261223T142559Z,batched,,storeBatchRoot,1000,repetition,root_gas,gas,30,151891.0,0.0,151891.0,151891.0,151891.0,151891.0,
+20261223T142559Z,batched,,storeBatchRoot,1000,repetition,gas_per_record,gas,30,151.891,0.0,151.891,151.891,151.891,151.891,
+20261223T142559Z,batched,,storeBatchRoot,1000,repetition,cost_eth,ETH,30,0.000155986,1.0296e-05,0.000151921,0.000174835,0.000151891,0.000199622,
+20261223T142559Z,batched,,storeBatchRoot,1000,repetition,inclusion_ms,ms,30,2.335,0.209,2.308,2.654,2.067,2.996,
+20261223T142559Z,batched,,storeBatchRoot,1000,repetition,build_ms,ms,30,13.596,0.944,13.308,15.539,13.082,17.095,
+20261223T142559Z,batched,,storeBatchRoot,1000,repetition,proof_gen_us,us,30,1.072,0.129,1.008,1.303,0.947,1.411,
+20261223T142559Z,batched,,storeBatchRoot,1000,repetition,proof_bytes_mean,bytes,30,319.232,0.0,319.232,319.232,319.232,319.232,
+20261223T142559Z,batched,,storeBatchRoot,1000,repetition,proof_bytes_max,bytes,30,320.0,0.0,320.0,320.0,320.0,320.0,
+20261223T142559Z,batched,,storeBatchRoot,1000,repetition,verify_app_us,us,30,50.451,2.215,49.558,54.691,48.457,57.232,
+20261223T142559Z,batched,,storeBatchRoot,1000,repetition,verify_chain_ms,ms,30,5.619,0.096,5.591,5.833,5.511,5.9,
+20261223T142559Z,batched,,storeBatchRoot,1000,repetition,verify_gas,gas,30,42192.4,24.748,42195.0,42219.0,42114.0,42237.0,"eth_estimateGas, deepest leaf, standalone tx"
+20261223T142559Z,batched,,storeBatchRoot,1000,drift,inclusion_ms_per_1000_records,ms,30,,,,,,,stored_records constant across the cell's transactions

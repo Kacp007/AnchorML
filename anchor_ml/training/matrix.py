@@ -186,7 +186,19 @@ def _cli_env() -> Dict[str, str]:
     previous = env.get("PYTHONPATH", "")
     env["PYTHONPATH"] = str(ROOT) + (os.pathsep + previous if previous else "")
     env["PYTHONUNBUFFERED"] = "1"
+    # The child writes UTF-8 (progress bars use block characters), and the
+    # parent decodes it so, whatever the console code page is.
+    env["PYTHONIOENCODING"] = "utf-8"
     return env
+
+
+def _echo(line: str) -> None:
+    """Print a child's line; characters the console cannot show become '?'."""
+    try:
+        print(line, end="")
+    except UnicodeEncodeError:
+        encoding = getattr(sys.stdout, "encoding", None) or "ascii"
+        print(line.encode(encoding, "replace").decode(encoding), end="")
 
 
 def _run_cli(args: Sequence[str], *, check: bool = True, stream: bool = False) -> subprocess.CompletedProcess:
@@ -198,6 +210,8 @@ def _run_cli(args: Sequence[str], *, check: bool = True, stream: bool = False) -
             env=_cli_env(),
             check=check,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             capture_output=True,
         )
     process = subprocess.Popen(
@@ -205,6 +219,8 @@ def _run_cli(args: Sequence[str], *, check: bool = True, stream: bool = False) -
         cwd=str(ROOT),
         env=_cli_env(),
         text=True,
+        encoding="utf-8",
+        errors="replace",
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         bufsize=1,
@@ -212,7 +228,7 @@ def _run_cli(args: Sequence[str], *, check: bool = True, stream: bool = False) -
     chunks: List[str] = []
     assert process.stdout is not None
     for line in process.stdout:
-        print(line, end="")
+        _echo(line)
         chunks.append(line)
     returncode = process.wait()
     output = "".join(chunks)

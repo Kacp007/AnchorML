@@ -54,6 +54,9 @@ class ModelProvenance:
     metrics: Dict[str, float]
     environment: Dict[str, Any]
     label_map: Optional[Dict[int, str]] = None
+    # How the training data was drawn and the hash of each split;
+    # dataset_fingerprint is sha256_json of this.
+    dataset: Optional[Dict[str, Any]] = None
     created_at: str = ""
 
     def to_dict(self) -> Dict[str, Any]:

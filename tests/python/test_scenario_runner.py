@@ -93,16 +93,17 @@ class OrderTests(RunnerTestCase):
         _, busy = self.run_scenario(ScriptedScenario(run_id="b", draws=5), repetitions=4)
         self.assertEqual(quiet.visit_order, busy.visit_order)
 
-    def test_the_seed_is_in_every_summary_row(self):
+    def test_the_seed_is_in_the_run_file(self):
         _, result = self.run_scenario(ScriptedScenario(), repetitions=2, seed=12345)
-        rows = read_csv(result.summary_path)
-        self.assertTrue(rows)
-        self.assertEqual({r["seed"] for r in rows}, {"12345"})
+        [run] = read_csv(result.run_path)
+        self.assertEqual(run["seed"], "12345")
+        self.assertEqual(run["repetitions"], "2")
+        self.assertEqual({r["run_id"] for r in read_csv(result.summary_path)}, {run["run_id"]})
 
     def test_a_missing_seed_is_drawn_and_recorded(self):
         runner = Runner(self.bc, ScriptedScenario(), results=None, log=lambda line: None)
         result = runner.run()
-        self.assertEqual({r["seed"] for r in result.summary}, {runner.seed})
+        self.assertEqual(result.seed, runner.seed)
 
 
 class SummaryTests(RunnerTestCase):
@@ -119,7 +120,7 @@ class SummaryTests(RunnerTestCase):
         self.assertEqual((units["level"], units["n"], units["min"]), ("unit", "9", "100.0"))
         self.assertEqual(units["note"], "9 units")
         self.assertEqual(units["subject"], "demo")
-        self.assertEqual(units["warmup"], "1")
+        self.assertEqual(read_csv(result.run_path)[0]["warmup"], "1")
 
     def test_repetition_and_raw_files(self):
         _, result = self.run_scenario(ScriptedScenario(), repetitions=2)
@@ -131,6 +132,8 @@ class SummaryTests(RunnerTestCase):
         warm = [r for r in raw if r["warmup"] == "True"]
         self.assertEqual(len(warm), len(CELLS))
         self.assertEqual(result.cumulative_path.name, "localhost_scripted.csv")
+        self.assertEqual(result.run_path.name, "localhost_scripted_r1_run.csv")
+        self.assertEqual(result.runs_path.name, "localhost_scripted_runs.csv")
 
     def test_cells_without_measurements_still_get_rows(self):
         _, result = self.run_scenario(ScriptedScenario(fail_at=(0, CELLS[0])), seed=0)
@@ -145,10 +148,12 @@ class AbortTests(RunnerTestCase):
         self.assertNotIn("SECRET99", result.aborted)
         self.assertTrue(result.raw_path.exists())
         self.assertTrue(result.repetitions_path.exists())
-        rows = read_csv(result.summary_path)
-        self.assertTrue(all(r["incomplete"] == result.aborted for r in rows))
+        self.assertTrue(result.summary_path.exists())
+        self.assertEqual(read_csv(result.run_path)[0]["incomplete"], result.aborted)
         self.assertIsNone(result.cumulative_path)
+        self.assertIsNone(result.runs_path)
         self.assertFalse(self.ctx.results.scenario_cumulative("scripted").exists())
+        self.assertFalse(self.ctx.results.scenario_runs("scripted").exists())
         # The run stopped at the failing visit.
         self.assertEqual(len(result.visit_order), 2)
 

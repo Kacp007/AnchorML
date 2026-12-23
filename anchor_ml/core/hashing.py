@@ -9,8 +9,9 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import secrets
 from pathlib import Path
-from typing import Any, Iterable, Union
+from typing import Any, Iterable, List, Union
 
 from eth_hash.auto import keccak as _keccak
 
@@ -33,6 +34,26 @@ def sha256_text(text: str) -> str:
     return sha256_bytes(text.encode("utf-8"))
 
 
+SALT_BYTES = 32
+
+
+def new_salt() -> bytes:
+    """A fresh random salt for one hashed inference text (32 bytes)."""
+    return secrets.token_bytes(SALT_BYTES)
+
+
+def sha256_salted_text(salt: bytes, text: str) -> str:
+    """SHA-256 of ``salt || text`` (UTF-8), as lowercase hex.
+
+    The salt makes a low-entropy text (a class label, a templated query)
+    impossible to find by hashing a dictionary of candidates; it is stored
+    off-chain and disclosed together with the text when a record is checked.
+    """
+    if len(salt) != SALT_BYTES:
+        raise ValueError(f"A salt is {SALT_BYTES} bytes, got {len(salt)}")
+    return sha256_bytes(bytes(salt) + text.encode("utf-8"))
+
+
 def keccak256(data: bytes) -> bytes:
     """Keccak-256 of raw bytes, as the EVM computes it (not NIST SHA3-256).
 
@@ -42,11 +63,15 @@ def keccak256(data: bytes) -> bytes:
     return _keccak(data)
 
 
-def sha256_file(path: Union[str, Path]) -> str:
-    """Streamed SHA-256 of a file's contents."""
+def sha256_file(path: Union[str, Path], *, chunk: int = _CHUNK) -> str:
+    """Streamed SHA-256 of a file's contents.
+
+    The app always reads 4 KiB at a time; *chunk* exists only for the hashing measurement, and the
+    digest does not depend on it.
+    """
     h = hashlib.sha256()
     with open(path, "rb") as f:
-        for block in iter(lambda: f.read(_CHUNK), b""):
+        for block in iter(lambda: f.read(chunk), b""):
             h.update(block)
     return h.hexdigest()
 
@@ -75,9 +100,18 @@ def sha256_json(obj: Any) -> str:
     return sha256_text(canonical_json(obj))
 
 
-def sha256_texts(texts: Iterable[str]) -> str:
-    """SHA-256 of newline-joined texts (used to fingerprint a dataset)."""
-    return sha256_text("\n".join(texts))
+def sha256_json_lines(rows: Iterable[Any]) -> str:
+    r"""Streamed SHA-256 over ``canonical_json(row) + "\n"`` for every row.
+
+    Used to fingerprint a dataset split. Canonical JSON escapes newlines
+    inside strings, so the line encoding is injective (``["a\nb"]`` and
+    ``["a"], ["b"]`` differ), and memory stays flat however many rows.
+    """
+    h = hashlib.sha256()
+    for row in rows:
+        h.update(canonical_json(row).encode("utf-8"))
+        h.update(b"\n")
+    return h.hexdigest()
 
 
 # Files the Hugging Face Hub adds to a snapshot that are not part of the model
@@ -96,7 +130,21 @@ def _is_ignored_artifact_part(rel_posix: str) -> bool:
     return rel_posix in _ARTIFACT_IGNORE
 
 
-def sha256_directory(directory: Union[str, Path], *, canonical_artifact: bool = True) -> str:
+def artifact_files(directory: Union[str, Path], *, canonical_artifact: bool = True) -> List[Path]:
+    """The files :func:`sha256_directory` hashes, in the order it hashes them."""
+    root = Path(directory)
+    files = []
+    for p in sorted(root.rglob("*"), key=lambda x: x.relative_to(root).as_posix()):
+        if not p.is_file():
+            continue
+        if canonical_artifact and _is_ignored_artifact_part(p.relative_to(root).as_posix()):
+            continue
+        files.append(p)
+    return files
+
+
+def sha256_directory(directory: Union[str, Path], *, canonical_artifact: bool = True,
+                     chunk: int = _CHUNK) -> str:
     """Deterministic SHA-256 over every file in a directory tree.
 
     Files are visited in sorted order of their POSIX relative path. For each
@@ -109,24 +157,19 @@ def sha256_directory(directory: Union[str, Path], *, canonical_artifact: bool = 
     """
     root = Path(directory)
     h = hashlib.sha256()
-    for p in sorted(root.rglob("*"), key=lambda x: x.relative_to(root).as_posix()):
-        if not p.is_file():
-            continue
-        rel = p.relative_to(root).as_posix()
-        if canonical_artifact and _is_ignored_artifact_part(rel):
-            continue
-        h.update(rel.encode("utf-8"))
+    for p in artifact_files(root, canonical_artifact=canonical_artifact):
+        h.update(p.relative_to(root).as_posix().encode("utf-8"))
         h.update(b"\0")
         with open(p, "rb") as f:
-            for block in iter(lambda: f.read(_CHUNK), b""):
+            for block in iter(lambda: f.read(chunk), b""):
                 h.update(block)
     return h.hexdigest()
 
 
-def sha256_path(path: Union[str, Path]) -> str:
+def sha256_path(path: Union[str, Path], *, chunk: int = _CHUNK) -> str:
     """Hash a model artifact regardless of whether it is a file or a dir."""
     p = Path(path)
-    return sha256_directory(p) if p.is_dir() else sha256_file(p)
+    return sha256_directory(p, chunk=chunk) if p.is_dir() else sha256_file(p, chunk=chunk)
 
 
 # ----------------------------------------------------------------------

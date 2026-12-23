@@ -1,5 +1,5 @@
 """
-Scenario XIII, batched anchoring: k inference records under one Merkle root.
+Batched anchoring: k inference records under one Merkle root.
 
 A cell is one batch of k synthetic records (random query/answer hashes drawn
 from the visit's ``random.Random``, so a seed reproduces the batches). Each
@@ -210,7 +210,7 @@ class BatchedScenario(Scenario):
         )
 
 
-@register("batched", "XIII: k records anchored under one Merkle root, proofs verified")
+@register("batched", "k records anchored under one Merkle root, proofs verified")
 def build(bc, options: ScenarioOptions) -> BatchedScenario:
     return BatchedScenario(bc, ks=options.ks, model_id=options.model_id,
                            run_id=options.run_id)

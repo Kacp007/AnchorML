@@ -2,6 +2,7 @@
 
 import logging
 
+from anchor_ml.inference import model_cache
 from anchor_ml.inference.base import BaseInferenceBackend
 from anchor_ml.inference.registry import register
 
@@ -17,11 +18,16 @@ class HuggingFaceCausalBackend(BaseInferenceBackend):
         from transformers import AutoModelForCausalLM, AutoTokenizer
 
         model_dir = kwargs["model_path"]
-        tokenizer = AutoTokenizer.from_pretrained(str(model_dir))
-        model = AutoModelForCausalLM.from_pretrained(str(model_dir))
-        model.eval()
-        if tokenizer.pad_token is None:
-            tokenizer.pad_token = tokenizer.eos_token
+
+        def load():
+            tokenizer = AutoTokenizer.from_pretrained(str(model_dir))
+            model = AutoModelForCausalLM.from_pretrained(str(model_dir))
+            model.eval()
+            if tokenizer.pad_token is None:
+                tokenizer.pad_token = tokenizer.eos_token
+            return tokenizer, model
+
+        tokenizer, model = model_cache.cached("huggingface_causal", [model_dir], load)
 
         inputs = tokenizer(query, return_tensors="pt", truncation=True, max_length=256)
         with torch.no_grad():

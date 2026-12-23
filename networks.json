@@ -32,7 +32,7 @@
       "settlement": "",
       "finality_semantics": "dev node, no consensus: final on inclusion",
       "finality_mode": "instant",
-      "receipt_poll_s": 0.01,
+      "receipt_poll_s": 0.001,
       "finality_poll_s": 0.5,
       "evm_snapshots": true,
       "hardhat_chain_type": "l1",

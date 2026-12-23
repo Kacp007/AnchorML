@@ -5,7 +5,7 @@
 * ``models``: ``train``, ``list-trainers``, ``list-models``;
 * ``inference``: ``infer``, ``list-records``;
 * ``verify``: ``verify``, ``verify-proof``;
-* ``measure``: ``measure list``, ``measure run`` (scenarios XI-XIV);
+* ``measure``: ``measure list``, ``measure run``;
 * ``training_matrix``: ``training-matrix``;
 * ``benchmark``: ``benchmark`` (the synthetic suite).
 """

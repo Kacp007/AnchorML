@@ -127,15 +127,29 @@ class DescribeNetworkTests(unittest.TestCase):
         eth.get_block.side_effect = lambda ident: blocks[10 if ident in ("latest", "safe", "finalized") else ident]
         w3 = SimpleNamespace(eth=eth, client_version="anvil/v1.0.0",
                              net=SimpleNamespace(peer_count=0))
-        info = describe_network(w3, PROFILES["localhost"], rpc_url="http://127.0.0.1:8545",
+        info = describe_network(w3, PROFILES["baseSepolia"], rpc_url="https://sepolia.base.org",
                                 block_sample=5)
         self.assertEqual(info["client_version"], "anvil/v1.0.0")
-        self.assertEqual(info["network_nodes"], "1")
         self.assertEqual(info["avg_block_time_s"], 2.0)
         self.assertEqual(info["block_sample"], 5)
         self.assertEqual(info["finality_lag_blocks"], 0)
         numbered = [c.args[0] for c in eth.get_block.call_args_list if isinstance(c.args[0], int)]
         self.assertEqual(numbered, [5])  # one extra header, not one per block
+
+    def test_a_dev_node_has_no_block_time(self):
+        # Automine: a block per transaction, the header gap is idle time.
+        blocks = {n: {"number": n, "timestamp": 1000 + 7 * n, "gasLimit": 30_000_000,
+                      "baseFeePerGas": 1_000_000_000} for n in range(0, 11)}
+        eth = MagicMock()
+        eth.chain_id = 1337
+        eth.get_block.side_effect = lambda ident: blocks[10 if isinstance(ident, str) else ident]
+        w3 = SimpleNamespace(eth=eth, client_version="anvil/v1.0.0",
+                             net=SimpleNamespace(peer_count=0))
+        info = describe_network(w3, PROFILES["localhost"], rpc_url="http://127.0.0.1:8545",
+                                block_sample=5)
+        self.assertEqual(info["network_nodes"], "1")
+        self.assertEqual((info["avg_block_time_s"], info["block_sample"]), ("", 0))
+        self.assertFalse([c for c in eth.get_block.call_args_list if isinstance(c.args[0], int)])
 
     def test_rpc_host_strips_key(self):
         self.assertEqual(rpc_host("https://base-sepolia.g.alchemy.com/v2/SECRETKEY"),

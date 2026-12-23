@@ -3,7 +3,7 @@ Merkle trees for batched anchoring, byte-compatible with OpenZeppelin.
 
 The layout is ``StandardMerkleTree`` from ``@openzeppelin/merkle-tree``, which
 ``MerkleProof`` checks on chain (``InferenceStore.verifyBatchRecord``), so a
-proof built here verifies in the contract and vice versa (ADR 0001):
+proof built here verifies in the contract and vice versa:
 
 * leaf = keccak256(keccak256(abi.encode(uint256 modelId, uint256 index,
   bytes32 inputHash, bytes32 outputHash))): hashed twice, so a 64-byte inner

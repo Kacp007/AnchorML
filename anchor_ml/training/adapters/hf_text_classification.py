@@ -10,7 +10,12 @@ from sklearn.metrics import accuracy_score, f1_score
 
 from anchor_ml.training.adapters.hf_common import discard_trainer_checkpoints, maybe_push
 from anchor_ml.training.base import BaseTrainer, TrainingResult
-from anchor_ml.training.data import compute_dataset_hash, load_hf_dataset_dict, require_columns
+from anchor_ml.training.data import (
+    DATASET_SEED,
+    dataset_fingerprint,
+    load_hf_dataset_dict,
+    require_columns,
+)
 from anchor_ml.training.registry import register
 
 logger = logging.getLogger(__name__)
@@ -84,7 +89,13 @@ class HuggingFaceTrainer(BaseTrainer):
             train_ds = train_ds.rename_column(label_col, "label")
             eval_ds = eval_ds.rename_column(label_col, "label")
 
-        dataset_hash = compute_dataset_hash([str(x) for x in train_ds[text_col]])
+        dataset_hash, dataset = dataset_fingerprint(
+            {"train": zip([str(x) for x in train_ds[text_col]], train_ds["label"]),
+             "test": zip([str(x) for x in eval_ds[text_col]], eval_ds["label"])},
+            {"name": dataset_name, "hf_splits": {"train": "train", "test": "test"},
+             "seed": DATASET_SEED, "max_samples": max_samples, "eval_samples": eval_samples,
+             "columns": {"text": text_col, "label": label_col}},
+        )
 
         num_labels = len(set(train_ds["label"]))
         label_map = self._build_label_map(train_ds["label"])
@@ -175,6 +186,7 @@ class HuggingFaceTrainer(BaseTrainer):
             model_path=str(out_dir),
             model_hash=model_hash,
             dataset_hash=dataset_hash,
+            dataset=dataset,
             training_params=params,
             training_params_hash=params_hash,
             accuracy=acc,

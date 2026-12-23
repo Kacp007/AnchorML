@@ -18,7 +18,7 @@ from anchor_ml.core.formatting import format_timestamp
 @click.option("--openai-model", default=None, help="OpenAI chat model (openai backend; overrides OPENAI_MODEL)")
 @click.option("--store/--no-store", default=True, help="Store record on blockchain")
 def infer(model_id, query, backend, hf_model, local_model, openai_model, store):
-    """Run AI inference, hash I/O, and store on blockchain."""
+    """Run AI inference, hash I/O with fresh salts, and store on blockchain."""
     from anchor_ml.inference import InferenceService
 
     bc = app.blockchain() if store else None
@@ -37,6 +37,8 @@ def infer(model_id, query, backend, hf_model, local_model, openai_model, store):
     click.echo(f"Answer:      {result.answer}")
     click.echo(f"Input hash:  {result.input_hash}")
     click.echo(f"Output hash: {result.output_hash}")
+    click.echo(f"Input salt:  {result.input_salt}")
+    click.echo(f"Output salt: {result.output_salt}")
     if result.tx_hash:
         click.echo(f"TX hash:     {result.tx_hash}")
         click.echo(f"Record ID:   {result.record_id}")
