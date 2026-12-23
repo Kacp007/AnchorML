@@ -66,8 +66,7 @@ def keccak256(data: bytes) -> bytes:
 def sha256_file(path: Union[str, Path], *, chunk: int = _CHUNK) -> str:
     """Streamed SHA-256 of a file's contents.
 
-    The app always reads 4 KiB at a time (the published baseline timings were
-    measured so); *chunk* exists only for the hashing measurement, and the
+    The app always reads 4 KiB at a time; *chunk* exists only for the hashing measurement, and the
     digest does not depend on it.
     """
     h = hashlib.sha256()

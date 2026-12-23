@@ -37,7 +37,7 @@ def _name_list(_ctx, _param, text: Optional[str]) -> Optional[List[str]]:
 
 @cli.group()
 def measure():
-    """Measurement scenarios (XI-XIV) -> CSV in benchmark-results/<network>/."""
+    """Measurement scenarios -> CSV in benchmark-results/<network>/."""
 
 
 @measure.command("list")

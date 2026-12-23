@@ -8,10 +8,9 @@ A quick suite over the main subsystems, run in this order:
 3. inference latency without a chain write;
 4. the end-to-end pipeline: inference, hashing and ``storeRecord``.
 
-Its measurement code is kept as it was before the scenario harness
-(``anchor-ml measure``) existed, so new runs stay comparable with results
-measured with it earlier. It is not a harness scenario, and its numbers do not
-compare with the scenarios' (XI-XIV):
+Its calls are pinned, so its results stay comparable between versions of
+the app. It is not a harness scenario (``anchor-ml measure``), and its numbers
+do not compare with the scenarios':
 
 * a transaction time is the whole ``BlockchainService`` call (gas estimation,
   signing, sending and polling for the receipt), timed around the call, not

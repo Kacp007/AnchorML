@@ -1,5 +1,5 @@
 """
-Scenario XII, the transaction matrix: ``registerModel`` and ``storeRecord``.
+The transaction matrix: ``registerModel`` and ``storeRecord``.
 
 Each operation is a cell of size 1; every repetition sends one transaction
 per operation, in a seeded random order, **sequentially**: each transaction
@@ -59,7 +59,7 @@ class TxMatrixScenario(Scenario):
     key = "tx_matrix"
     default_repetitions = 50
     metrics = METRICS
-    # One raw row per transaction, in the column layout of earlier tx-matrix results.
+    # One raw row per transaction, in the probe's row schema.
     raw_columns = TX_COLUMNS
 
     def __init__(self, bc, *, ops: Sequence[Operation] = OPS, model_id: Optional[int] = None,
@@ -154,7 +154,7 @@ def _describe(m: TxMeasurement) -> str:
     return f"{m.status} block {m.block_number} gas {m.gas_used} inclusion {m.inclusion_ms:.0f} ms"
 
 
-@register("tx_matrix", "XII: registerModel and storeRecord, one transaction per cell")
+@register("tx_matrix", "registerModel and storeRecord, one transaction per cell")
 def build(bc, options: ScenarioOptions) -> TxMatrixScenario:
     ops = OPS
     if options.ops is not None:

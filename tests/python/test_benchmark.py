@@ -1,8 +1,7 @@
 """The synthetic benchmark (``anchor-ml benchmark``).
 
-Its calls are pinned (model id, hashes, strings, order), because results
-measured with it earlier stay comparable only while it sends the same
-transactions.
+Its calls are pinned (model id, hashes, strings, order), because its results
+stay comparable between versions only while it sends the same transactions.
 """
 
 import tempfile

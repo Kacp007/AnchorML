@@ -308,7 +308,7 @@ describe("InferenceStore", function () {
 
 // ── InferenceStore: batched anchoring ─────────────────────────────────────────
 // Proofs come from OpenZeppelin's reference StandardMerkleTree, so these tests
-// pin the contract to the same leaf encoding and tree layout (ADR 0001).
+// pin the contract to the same leaf encoding and tree layout.
 describe("InferenceStore batched anchoring", function () {
   const LEAF_TYPES = ["uint256", "uint256", "bytes32", "bytes32"];
   const MODEL_ID = 7n;

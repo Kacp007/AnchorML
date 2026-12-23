@@ -9,8 +9,8 @@ The measurement harness and its scenarios.
 * ``runner``: cells, repetitions, seeded interleaving, summary and CSV output;
 * ``registry``: scenarios runnable by key (``anchor-ml measure``);
 * ``console``: the command-line flow of a measurement run;
-* ``scenarios``: one module per scenario (XI ``sequential``, XII ``tx_matrix``,
-  XIII ``batched``, XIV ``overhead``);
+* ``scenarios``: one module per scenario (``tx_matrix``, ``sequential``,
+  ``batched``, ``overhead``, ``hashing``);
 * ``benchmark``: the synthetic benchmark (``anchor-ml benchmark``), outside the
-  harness and kept as it was, for comparison with earlier results.
+  harness, with its calls pinned so its results stay comparable.
 """

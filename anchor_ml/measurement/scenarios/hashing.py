@@ -1,6 +1,6 @@
 """
-Scenario XIV part 1, artifact hashing from disk: how long the app's artifact
-hash takes, from 1 MiB to several GiB.
+Artifact hashing from disk: how long the app's artifact hash takes, from
+1 MiB to several GiB.
 
 The measured call is the app's own ``sha256_path`` (``sha256_file`` for a
 file, the canonical ``sha256_directory`` for a model folder), reading 4 KiB
@@ -244,7 +244,7 @@ class HashingScenario(Scenario):
             log=f"{row['hash_ms']:.1f} ms, {row['throughput_mib_s']} MiB/s")
 
 
-@register("hashing", "XIV part 1: SHA-256 of artifacts from disk, cold and warm, 1 MiB to GiB")
+@register("hashing", "SHA-256 of artifacts from disk, cold and warm, 1 MiB to GiB")
 def build(bc, options: ScenarioOptions) -> HashingScenario:
     return HashingScenario(bc.ctx.root, sizes_mib=options.ks, artifacts=options.artifacts,
                            purge=options.purge, run_id=options.run_id)

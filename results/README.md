@@ -2,7 +2,7 @@
 
 Raw and summarised measurements of anchor-ml, a prototype that anchors AI
 model fingerprints and inference records on an EVM chain. All runs were made
-on 2026-12-23 with commit `a9ff187` of this repository. The measurement code
+on 2026-12-23 with the code of this release. The measurement code
 is `anchor_ml/measurement/`, and the commands that reproduce every file are at
 the end of this document.
 
@@ -169,7 +169,7 @@ was synchronised by NTP before the Base Sepolia run.
   and in the first iteration of each write in `benchmark` (its `max_gas`).
   The scenarios absorb it in their warm-up.
 - **`storeRecord` gas** is 152,212 with the current contracts and 151,946
-  with the contract before Merkle batching was added (commit `9a08dcb`).
+  with the contract before Merkle batching was added.
   The function did not change; the bytecode did.
 - **Base Sepolia timing.** `inclusion_block_s` has a resolution of about
   1 s: block timestamps are whole seconds and a block comes every 0.2 s. Use

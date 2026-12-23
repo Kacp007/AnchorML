@@ -1,5 +1,5 @@
 """
-Scenario XI, sequential anchoring: series of ``storeRecord`` through the app.
+Sequential anchoring: series of ``storeRecord`` through the app.
 
 A cell is a series of k inference records anchored one at a time, each
 waiting for its receipt before the next is signed. Every record is the
@@ -101,7 +101,7 @@ class SequentialScenario(Scenario):
         )
 
 
-@register("sequential", "XI: series of k storeRecord through the app, one at a time")
+@register("sequential", "series of k storeRecord through the app, one at a time")
 def build(bc, options: ScenarioOptions) -> SequentialScenario:
     return SequentialScenario(bc, ks=options.ks, model_id=options.model_id,
                               run_id=options.run_id)

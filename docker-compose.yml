@@ -20,8 +20,8 @@
 #   docker compose up -d anvil-bench
 #   npx hardhat run scripts/deploy.js --network bench
 
-# Both nodes run one pinned Foundry image, Anvil 1.7.1 (commit 4072e48,
-# built 2026-05-08), so a pull never changes the node under the measurements.
+# Both nodes run one pinned Foundry image, Anvil 1.7.1, so a pull never
+# changes the node under the measurements.
 # Anvil's inclusion latency differs between versions.
 x-foundry-image: &foundry-image ghcr.io/foundry-rs/foundry@sha256:8347b728d5d393dac1c018691b36f506d23b9dcd78341d40ea0fcb11c3a19cdd
 

@@ -1,5 +1,5 @@
 """
-Scenario XIV, differential overhead: what auditing adds to one inference.
+Differential overhead: what auditing adds to one inference.
 
 For one model artifact and one fixed query, four cumulative variants of the
 inference pipeline, each executed in full, plus a cold inference:
@@ -298,7 +298,7 @@ class OverheadScenario(Scenario):
         )
 
 
-@register("overhead", "XIV: audit variants V0c, V0-V3 of one inference, once per --artifact")
+@register("overhead", "audit variants V0c, V0-V3 of one inference, once per --artifact")
 def build(bc, options: ScenarioOptions) -> List[OverheadScenario]:
     artifacts: Sequence[Path] = options.artifacts or default_artifacts(bc.ctx)
     if options.model_id is not None and len(artifacts) > 1:
