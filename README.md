@@ -239,8 +239,11 @@ them on the same network first, or pass `--artifact`:
 anchor-ml --network bench training-matrix --only S2 --only H1
 ```
 
-Results are CSV files in `benchmark-results/<network>/`. A restart gives
-`bench` a fresh, empty chain; deploy again after it:
+Results are CSV files in `benchmark-results/<network>/` (not tracked). The
+measurement set behind the published results is archived in
+[`results/`](results/README.md), with a description of every file and column.
+
+A restart gives `bench` a fresh, empty chain; deploy again after it:
 
 ```powershell
 docker compose restart anvil-bench
