@@ -1,0 +1,25 @@
+﻿section,item,first_n,first_mean,first_median,first_p95,first_min,first_max,current_n,current_mean,current_median,current_p95,current_min,current_max,unit,current_network,current_source,note
+hashing in memory,SHA-256 1 KB,,,,,,,20,0.002,0.001,0.004,0.001,0.024,ms,bench,bench_benchmark_20261223T143911Z (hash_1kb),not published in the first version
+hashing in memory,SHA-256 10 KB,20,0.005,0.005,0.006,0.005,0.006,20,0.006,0.006,0.006,0.006,0.008,ms,bench,bench_benchmark_20261223T143911Z (hash_10kb),
+hashing in memory,SHA-256 100 KB,20,0.049,0.050,0.050,0.048,0.050,20,0.054,0.051,0.063,0.051,0.092,ms,bench,bench_benchmark_20261223T143911Z (hash_100kb),
+hashing in memory,SHA-256 1 MiB,20,0.514,0.513,0.553,0.490,0.553,20,0.507,0.508,0.53,0.49,0.532,ms,bench,bench_benchmark_20261223T143911Z (hash_1024kb),
+hashing in memory,SHA-256 10 MiB,20,5.030,5.008,5.334,4.921,5.334,20,5.001,4.967,5.234,4.9,5.259,ms,bench,bench_benchmark_20261223T143911Z (hash_10240kb),
+chain latency,getRecord,20,5.07,5.08,5.59,4.49,5.59,20,4.97,4.983,5.097,4.782,5.099,ms,bench,bench_benchmark_20261223T143911Z (blockchain_read),
+chain latency,"storeRecord, synthetic",20,8.91,8.82,10.53,8.31,10.53,20,15.192,14.749,17.209,14.436,18.719,ms,bench,bench_benchmark_20261223T143911Z (blockchain_store),"client now makes 8 RPC calls per write (5 before): estimateGas revert pre-check, EIP-1559 fee lookups"
+chain latency,"registerModel, synthetic",20,9.91,9.58,14.33,8.79,14.33,20,16.709,15.646,21.585,15.1,21.853,ms,bench,bench_benchmark_20261223T143911Z (blockchain_register),same client change as storeRecord
+chain latency,"registerModel, real (training matrix)",11,18.94,18.64,,16.02,26.09,11,25.2,24.597,,21.063,33.258,ms,localhost,localhost_training_matrix_20261223T141831Z (registration_total_ms),
+registerModel phases,prepare and sign,11,12.73,,,10.72,17.08,11,20.271,20.107,,17.27,25.035,ms,localhost,localhost_training_matrix_20261223T141831Z (sign_ms),"share first 67.2%, current 80.4%"
+registerModel phases,submit to node,11,3.15,,,2.54,4.33,11,2.461,2.408,,1.735,3.525,ms,localhost,localhost_training_matrix_20261223T141831Z (submit_ms),"share first 16.6%, current 9.8%"
+registerModel phases,wait for block,11,3.07,,,2.29,4.68,11,2.468,2.157,,2.024,4.697,ms,localhost,localhost_training_matrix_20261223T141831Z (mined_ms),"share first 16.2%, current 9.8%"
+inference,FLAN-T5 inference,10,3032,33.6,30014,32.5,30014,20,493.281,33.636,499.794,31.632,9220.325,ms,bench,bench_benchmark_20261223T143911Z (inference_latency),mean includes the cold first request (max)
+inference,inference + storeRecord,10,252,272,277,170,277,20,164.887,163.865,173.629,158.523,176.912,ms,bench,bench_benchmark_20261223T143911Z (end_to_end),now includes writing and fsyncing the salt file
+gas,"storeRecord gas, synthetic",20,151922,,,151922,151922,20,153898,152188.0,,152188,186388,gas,bench,bench_benchmark_20261223T143911Z raw (blockchain_store),"max = first call on a fresh chain: two zero-to-nonzero SSTOREs, +34200; use the median; +266 vs first version from the Merkle bytecode change"
+gas,"registerModel gas, synthetic",20,319237,,,319231,319243,20,320947,319243.0,,319231,353431,gas,bench,bench_benchmark_20261223T143911Z raw (blockchain_register),"max = first call on a fresh chain: two zero-to-nonzero SSTOREs, +34200; use the median"
+gas,"storeRecord gas (scenario XII, warmed up)",,,,,,,50,152209.6,152212.0,152212.0,152200.0,152212.0,gas,bench,bench_tx_matrix_20261223T142149Z (gas_used),
+gas,"registerModel gas, real (training matrix)",11,540834,,,500682,590943,11,563272.4,546006,,523119,613392,gas,localhost,localhost_training_matrix_20261223T141831Z (gas_used),S1 (max) is the first registration and pays 34200 for two zero-to-nonzero SSTOREs; payloads changed (dataset descriptor)
+sequential writes,"storeRecord series k=1, time per record",1,8.95,,,,,10,16.514,16.823,18.843,14.361,19.148,ms per record,bench,bench_sequential_20261223T142201Z (time_per_record_ms),"first version: one series per size; current: 10 series per k, n = series"
+sequential writes,"storeRecord series k=10, time per record",1,8.76,,,,,10,17.213,16.903,21.3,14.58,22.736,ms per record,bench,bench_sequential_20261223T142201Z (time_per_record_ms),"first version: one series per size; current: 10 series per k, n = series"
+sequential writes,"storeRecord series k=100, time per record",,,,,,,10,15.422,15.378,15.902,15.081,15.918,ms per record,bench,bench_sequential_20261223T142201Z (time_per_record_ms),"first version: one series per size; current: 10 series per k, n = series"
+sequential writes,"storeRecord series k=1000, time per record",,,,,,,10,19.373,19.286,19.898,19.126,20.137,ms per record,bench,bench_sequential_20261223T142201Z (time_per_record_ms),"first version: one series per size; current: 10 series per k, n = series"
+training,warm transformer run (H1-H4),,,,,18000,22000,4,21288.067,21235.588,,19024.192,23656.9,ms,localhost,localhost_training_matrix_20261223T141831Z (training_total_ms),end to end incl. data and base-model load from local cache and Hugging Face Hub revision checks
+manual,registerModel via MetaMask,1,4700,,,,,,,,,,,ms,,,manual; not repeated

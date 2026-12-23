@@ -1,0 +1,17 @@
+﻿run_id,scenario,subject,param,k,level,metric,unit,n,mean,sd,median,p95,min,max,note
+20261223T142923Z-2,overhead,matrix_distilbert_s400_v1.0.0,pipeline,1,repetition,v0_cold_ms,ms,30,109.589,4.5,108.998,116.797,102.227,122.268,"model loaded from disk, then inference"
+20261223T142923Z-2,overhead,matrix_distilbert_s400_v1.0.0,pipeline,1,repetition,v0_ms,ms,30,14.735,0.542,14.69,15.69,14.076,16.649,"app's local inference path, model cached"
+20261223T142923Z-2,overhead,matrix_distilbert_s400_v1.0.0,pipeline,1,repetition,v1_ms,ms,30,23.334,8.45,22.036,43.21,16.368,51.674,
+20261223T142923Z-2,overhead,matrix_distilbert_s400_v1.0.0,pipeline,1,repetition,v2_ms,ms,30,38.927,2.977,40.393,42.185,34.197,42.802,
+20261223T142923Z-2,overhead,matrix_distilbert_s400_v1.0.0,pipeline,1,repetition,v3_ms,ms,30,56.711,5.313,58.017,65.715,49.599,68.344,
+20261223T142923Z-2,overhead,matrix_distilbert_s400_v1.0.0,pipeline,1,repetition,d_load_ms,ms,30,94.854,4.443,94.031,101.899,87.692,106.511,V0c - V0
+20261223T142923Z-2,overhead,matrix_distilbert_s400_v1.0.0,pipeline,1,repetition,d_hash_ms,ms,30,8.599,8.492,7.336,28.61,1.178,36.729,V1 - V0
+20261223T142923Z-2,overhead,matrix_distilbert_s400_v1.0.0,pipeline,1,repetition,d_store_ms,ms,30,15.593,7.142,17.492,20.495,-9.566,21.831,V2 - V1
+20261223T142923Z-2,overhead,matrix_distilbert_s400_v1.0.0,pipeline,1,repetition,d_audit_ms,ms,30,17.784,3.413,17.217,24.379,11.476,28.011,V3 - V2
+20261223T142923Z-2,overhead,matrix_distilbert_s400_v1.0.0,pipeline,1,repetition,v2_send_ms,ms,30,36.37,2.987,37.839,39.661,31.736,40.233,V2 until storeRecord is submitted
+20261223T142923Z-2,overhead,matrix_distilbert_s400_v1.0.0,pipeline,1,repetition,store_gas,gas,30,152206.4,9.313,152212.0,152212.0,152176.0,152212.0,
+20261223T142923Z-2,overhead,matrix_distilbert_s400_v1.0.0,pipeline,1,repetition,audit_gas,gas,30,431898.0,4.549,431900.0,431900.0,431888.0,431900.0,
+20261223T142923Z-2,overhead,matrix_distilbert_s400_v1.0.0,pipeline,1,unit,hash_ms,ms,90,0.0349,0.003,0.034,0.0412,0.0311,0.0473,"salts and salted hashes, in V1-V3"
+20261223T142923Z-2,overhead,matrix_distilbert_s400_v1.0.0,pipeline,1,unit,salt_store_ms,ms,90,7.5904,5.5917,8.9192,13.8639,2.6705,36.3975,"salt file written and flushed, in V1-V3"
+20261223T142923Z-2,overhead,matrix_distilbert_s400_v1.0.0,pipeline,1,unit,store_ms,ms,60,17.628,0.954,17.492,19.124,16.39,22.131,storeRecord step in V2-V3
+20261223T142923Z-2,overhead,matrix_distilbert_s400_v1.0.0,pipeline,1,unit,audit_ms,ms,30,16.966,1.22,16.517,19.605,15.961,20.813,recordAudit step in V3

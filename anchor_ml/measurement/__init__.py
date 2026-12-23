@@ -3,7 +3,7 @@ The measurement harness and its scenarios.
 
 * ``probe`` and ``transactions``: send one transaction and measure it;
 * ``finality``: background tracking of ``safe`` and ``finalized``;
-* ``environment``: the network description in every summary row;
+* ``environment``: the network description, written to each run file;
 * ``preflight``: chain, role and balance checks, cost estimate;
 * ``synthetic``: random record hashes and the setup model;
 * ``runner``: cells, repetitions, seeded interleaving, summary and CSV output;

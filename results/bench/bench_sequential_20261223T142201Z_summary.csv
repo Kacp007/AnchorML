@@ -1,0 +1,29 @@
+﻿run_id,scenario,subject,param,k,level,metric,unit,n,mean,sd,median,p95,min,max,note
+20261223T142201Z,sequential,,storeRecord,1,repetition,series_ms,ms,10,16.514,1.736,16.823,18.843,14.361,19.148,
+20261223T142201Z,sequential,,storeRecord,1,repetition,time_per_record_ms,ms,10,16.514,1.736,16.823,18.843,14.361,19.148,
+20261223T142201Z,sequential,,storeRecord,1,repetition,gas_per_record,gas,10,152209.6,5.06,152212.0,152212.0,152200.0,152212.0,
+20261223T142201Z,sequential,,storeRecord,1,unit,sign_ms,ms,10,11.437,1.309,10.793,13.814,10.52,14.221,"includes the RPC calls before sending (gas, nonce, fees)"
+20261223T142201Z,sequential,,storeRecord,1,unit,inclusion_ms,ms,10,3.277,1.276,2.605,5.227,2.24,5.37,
+20261223T142201Z,sequential,,storeRecord,1,unit,gas_used,gas,10,152209.6,5.06,152212.0,152212.0,152200.0,152212.0,
+20261223T142201Z,sequential,,storeRecord,1,drift,inclusion_ms_per_1000_records,ms,10,,,,,,,stored_records constant across the cell's transactions
+20261223T142201Z,sequential,,storeRecord,10,repetition,series_ms,ms,10,172.131,25.156,169.029,213.005,145.795,227.361,
+20261223T142201Z,sequential,,storeRecord,10,repetition,time_per_record_ms,ms,10,17.213,2.516,16.903,21.3,14.58,22.736,
+20261223T142201Z,sequential,,storeRecord,10,repetition,gas_per_record,gas,10,152208.76,1.793,152209.0,152210.8,152204.8,152210.8,
+20261223T142201Z,sequential,,storeRecord,10,unit,sign_ms,ms,100,11.664,1.887,10.828,16.213,10.019,18.918,"includes the RPC calls before sending (gas, nonce, fees)"
+20261223T142201Z,sequential,,storeRecord,10,unit,inclusion_ms,ms,100,3.668,1.711,2.706,6.743,2.008,9.653,
+20261223T142201Z,sequential,,storeRecord,10,unit,gas_used,gas,100,152208.76,5.619,152212.0,152212.0,152188.0,152212.0,
+20261223T142201Z,sequential,,storeRecord,10,drift,inclusion_ms_per_1000_records,ms,100,-75.771,59.394,,,,,OLS slope of inclusion_ms on stored_records 2-11; sd = standard error
+20261223T142201Z,sequential,,storeRecord,100,repetition,series_ms,ms,10,1542.186,28.127,1537.823,1590.165,1508.146,1591.789,
+20261223T142201Z,sequential,,storeRecord,100,repetition,time_per_record_ms,ms,10,15.422,0.281,15.378,15.902,15.081,15.918,
+20261223T142201Z,sequential,,storeRecord,100,repetition,gas_per_record,gas,10,152209.216,0.609,152209.36,152209.798,152207.8,152209.96,
+20261223T142201Z,sequential,,storeRecord,100,unit,sign_ms,ms,1000,10.996,0.981,10.678,12.902,9.92,18.662,"includes the RPC calls before sending (gas, nonce, fees)"
+20261223T142201Z,sequential,,storeRecord,100,unit,inclusion_ms,ms,1000,2.682,2.239,2.35,4.784,2.056,58.05,
+20261223T142201Z,sequential,,storeRecord,100,unit,gas_used,gas,1000,152209.216,5.659,152212.0,152212.0,152176.0,152212.0,
+20261223T142201Z,sequential,,storeRecord,100,drift,inclusion_ms_per_1000_records,ms,1000,-4.627,2.45,,,,,OLS slope of inclusion_ms on stored_records 2-101; sd = standard error
+20261223T142201Z,sequential,,storeRecord,1000,repetition,series_ms,ms,10,19373.256,299.995,19286.374,19898.14,19125.564,20136.796,
+20261223T142201Z,sequential,,storeRecord,1000,repetition,time_per_record_ms,ms,10,19.373,0.3,19.286,19.898,19.126,20.137,
+20261223T142201Z,sequential,,storeRecord,1000,repetition,gas_per_record,gas,10,152209.028,0.137,152209.0,152209.211,152208.82,152209.216,
+20261223T142201Z,sequential,,storeRecord,1000,unit,sign_ms,ms,10000,11.154,1.207,10.725,13.863,9.658,25.004,"includes the RPC calls before sending (gas, nonce, fees)"
+20261223T142201Z,sequential,,storeRecord,1000,unit,inclusion_ms,ms,10000,6.433,7.716,5.656,10.459,2.047,602.865,
+20261223T142201Z,sequential,,storeRecord,1000,unit,gas_used,gas,10000,152209.028,5.995,152212.0,152212.0,152176.0,152212.0,
+20261223T142201Z,sequential,,storeRecord,1000,drift,inclusion_ms_per_1000_records,ms,10000,8.121,0.255,,,,,OLS slope of inclusion_ms on stored_records 2-1001; sd = standard error

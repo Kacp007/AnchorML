@@ -1,0 +1,2 @@
+# Measurement results are archived byte for byte (CRLF rows, BOM).
+results/** -text

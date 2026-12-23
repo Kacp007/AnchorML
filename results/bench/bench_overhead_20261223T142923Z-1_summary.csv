@@ -1,0 +1,17 @@
+﻿run_id,scenario,subject,param,k,level,metric,unit,n,mean,sd,median,p95,min,max,note
+20261223T142923Z-1,overhead,matrix_logreg_s2000_v1.0.0.joblib,pipeline,1,repetition,v0_cold_ms,ms,30,16.152,1.975,15.326,20.97,14.693,22.057,"model loaded from disk, then inference"
+20261223T142923Z-1,overhead,matrix_logreg_s2000_v1.0.0.joblib,pipeline,1,repetition,v0_ms,ms,30,1.459,0.361,1.409,1.94,1.12,2.961,"app's local inference path, model cached"
+20261223T142923Z-1,overhead,matrix_logreg_s2000_v1.0.0.joblib,pipeline,1,repetition,v1_ms,ms,30,4.185,0.326,4.173,4.821,3.587,4.892,
+20261223T142923Z-1,overhead,matrix_logreg_s2000_v1.0.0.joblib,pipeline,1,repetition,v2_ms,ms,30,20.624,2.133,19.727,24.78,18.489,25.53,
+20261223T142923Z-1,overhead,matrix_logreg_s2000_v1.0.0.joblib,pipeline,1,repetition,v3_ms,ms,30,38.009,4.435,35.745,46.699,33.806,47.907,
+20261223T142923Z-1,overhead,matrix_logreg_s2000_v1.0.0.joblib,pipeline,1,repetition,d_load_ms,ms,30,14.693,1.881,14.031,19.44,13.229,20.118,V0c - V0
+20261223T142923Z-1,overhead,matrix_logreg_s2000_v1.0.0.joblib,pipeline,1,repetition,d_hash_ms,ms,30,2.726,0.36,2.655,3.194,1.931,3.44,V1 - V0
+20261223T142923Z-1,overhead,matrix_logreg_s2000_v1.0.0.joblib,pipeline,1,repetition,d_store_ms,ms,30,16.439,2.04,15.655,20.506,14.457,20.737,V2 - V1
+20261223T142923Z-1,overhead,matrix_logreg_s2000_v1.0.0.joblib,pipeline,1,repetition,d_audit_ms,ms,30,17.385,3.856,16.24,26.336,12.116,29.148,V3 - V2
+20261223T142923Z-1,overhead,matrix_logreg_s2000_v1.0.0.joblib,pipeline,1,repetition,v2_send_ms,ms,30,18.19,1.853,17.358,21.691,16.327,22.573,V2 until storeRecord is submitted
+20261223T142923Z-1,overhead,matrix_logreg_s2000_v1.0.0.joblib,pipeline,1,repetition,store_gas,gas,30,152209.2,5.162,152212.0,152212.0,152200.0,152212.0,
+20261223T142923Z-1,overhead,matrix_logreg_s2000_v1.0.0.joblib,pipeline,1,repetition,audit_gas,gas,30,431898.4,4.149,431900.0,431900.0,431888.0,431900.0,
+20261223T142923Z-1,overhead,matrix_logreg_s2000_v1.0.0.joblib,pipeline,1,unit,hash_ms,ms,90,0.0247,0.0075,0.0229,0.0318,0.0186,0.0833,"salts and salted hashes, in V1-V3"
+20261223T142923Z-1,overhead,matrix_logreg_s2000_v1.0.0.joblib,pipeline,1,unit,salt_store_ms,ms,90,2.7472,0.1858,2.742,3.0581,2.265,3.1721,"salt file written and flushed, in V1-V3"
+20261223T142923Z-1,overhead,matrix_logreg_s2000_v1.0.0.joblib,pipeline,1,unit,store_ms,ms,60,16.785,2.258,15.767,21.559,14.537,23.958,storeRecord step in V2-V3
+20261223T142923Z-1,overhead,matrix_logreg_s2000_v1.0.0.joblib,pipeline,1,unit,audit_ms,ms,30,16.737,2.125,15.591,21.517,15.137,21.921,recordAudit step in V3

@@ -1,0 +1,9 @@
+﻿run_id,scenario,subject,param,k,level,metric,unit,n,mean,sd,median,p95,min,max,note
+20261223T142149Z,tx_matrix,,registerModel,1,unit,gas_used,gas,50,457602.12,5.717,457605.0,457605.0,457581.0,457605.0,
+20261223T142149Z,tx_matrix,,registerModel,1,unit,cost_eth,ETH,50,0.000472393,3.4371e-05,0.000457903,0.000549935,0.000457583,0.000622294,
+20261223T142149Z,tx_matrix,,registerModel,1,unit,inclusion_ms,ms,50,2.702,0.341,2.576,3.335,2.298,3.739,
+20261223T142149Z,tx_matrix,,registerModel,1,drift,inclusion_ms_per_1000_records,ms,50,,,,,,,stored_records constant across the cell's transactions
+20261223T142149Z,tx_matrix,,storeRecord,1,unit,gas_used,gas,50,152209.6,4.849,152212.0,152212.0,152200.0,152212.0,
+20261223T142149Z,tx_matrix,,storeRecord,1,unit,cost_eth,ETH,50,0.000157496,1.2752e-05,0.000152303,0.000183892,0.0001522,0.00021471,
+20261223T142149Z,tx_matrix,,storeRecord,1,unit,inclusion_ms,ms,50,2.477,0.302,2.39,3.067,2.096,3.577,
+20261223T142149Z,tx_matrix,,storeRecord,1,drift,inclusion_ms_per_1000_records,ms,50,,,,,,,stored_records constant across the cell's transactions
