@@ -206,6 +206,7 @@ anchor-ml --network bench measure run tx_matrix
 anchor-ml --network bench measure run sequential
 anchor-ml --network bench measure run batched
 anchor-ml --network bench measure run overhead
+anchor-ml --network bench measure run hashing --artifact models/localhost/matrix_distilbert_s400_v1.0.0
 ```
 
 | Scenario | Measures |
@@ -214,16 +215,18 @@ anchor-ml --network bench measure run overhead
 | `sequential` | Series of k `storeRecord` transactions, one after another |
 | `batched` | k records under one Merkle root: root gas, gas per record, tree and proof times |
 | `overhead` | One inference with no audit, with hashing, with a stored record and with an audit record |
+| `hashing` | SHA-256 of files read from disk, cold (evicted from the page cache) and warm; needs no chain |
 
 Common options of `measure run`:
 
 | Option | Meaning |
 |---|---|
 | `--reps N` | Repetitions of every cell |
-| `--k 1,10,100,1000` | Series or batch sizes (`sequential`, `batched`) |
+| `--k 1,10,100,1000` | Series or batch sizes (`sequential`, `batched`); file sizes in MiB (`hashing`) |
 | `--seed S` | Reproduce the cell order and synthetic data of a run |
 | `--warmup N` | Unmeasured warm-up runs |
-| `--artifact PATH` | Model to measure (`overhead`, repeatable) |
+| `--artifact PATH` | Model to measure (`overhead`, `hashing`; repeatable) |
+| `--purge file\|standby` | `hashing`: how a cold read evicts files from the page cache (`standby` needs an administrator shell on Windows) |
 | `--model-id N` | Use a registered model instead of registering one |
 | `--no-snapshot` | On `bench`: do not reset the chain to a snapshot before every cell |
 | `--dry-run` | Check the setup and estimate the cost, send nothing |
