@@ -85,16 +85,18 @@ class HashingScenarioTests(HashingTestCase):
         self.run_scenario()
         self.assertEqual(self.provider.methods(), [])
 
-    def test_summary_carries_the_host_and_the_eviction_check(self):
+    def test_the_run_file_carries_the_host_and_the_eviction_check(self):
         _, result = self.run_scenario()
         rows = read_csv(result.summary_path)
         self.assertEqual(len(rows), 9 * 2)
         self.assertEqual({r["metric"] for r in rows}, {"hash_ms", "throughput_mib_s"})
         self.assertEqual({r["n"] for r in rows}, {"2"})
-        self.assertEqual({r["corpus_disk"] for r in rows}, {"test disk"})
-        self.assertEqual({r["purge_calibration"] for r in rows}, {CALIBRATED.describe()})
-        self.assertEqual({r["network_nodes_source"] for r in rows},
-                         {"local measurement, no chain access"})
+        self.assertNotIn("corpus_disk", rows[0])
+        [run] = read_csv(result.run_path)
+        self.assertEqual(run["corpus_disk"], "test disk")
+        self.assertEqual(run["purge_calibration"], CALIBRATED.describe())
+        self.assertEqual(run["network_nodes_source"], "local measurement, no chain access")
+        self.assertEqual(result.runs_path.name, "bench_hashing_runs.csv")
         self.assertTrue(result.raw_path.name.startswith("bench_hashing_"))
         self.assertEqual(result.cumulative_path.name, "bench_hashing.csv")
 

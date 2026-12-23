@@ -89,8 +89,9 @@ class BatchedScenarioTests(BatchedTestCase):
             self.assertEqual(float(row["proof_bytes_mean"]), expected)
             self.assertEqual(int(row["proof_bytes_max"]), expected)
             self.assertEqual(int(row["verify_gas"]), FakeBatchStore.VERIFY_GAS)
-            # Instant finality on bench: known at once, read at the end.
-            self.assertEqual(row["finality_ms"], row["inclusion_ms"])
+            # Instant finality on bench: safe and finality would repeat inclusion.
+            self.assertNotIn("finality_ms", row)
+            self.assertNotIn("safe_ms", row)
 
     def test_every_record_is_verified_on_chain_locally(self):
         _, result = self.run_scenario()
@@ -105,12 +106,11 @@ class BatchedScenarioTests(BatchedTestCase):
     def test_summary_rows_for_every_cell_and_metric(self):
         scenario, result = self.run_scenario()
         rows = read_csv(result.summary_path)
-        self.assertEqual(len(rows), 2 * (len(scenario.metrics) + 1))
+        # Every metric but safe_ms and finality_ms (instant finality), plus drift.
+        self.assertEqual(len(rows), 2 * (len(scenario.metrics) - 2 + 1))
         self.assertEqual({r["level"] for r in rows if r["level"] != "drift"}, {"repetition"})
         self.assertEqual({r["k"] for r in rows if r["level"] == "drift"}, {"1", "4"})
         self.assertEqual({r["n"] for r in rows if r["level"] != "drift"}, {"2"})
-        safe = next(r for r in rows if r["metric"] == "safe_ms")
-        self.assertEqual(safe["note"], "instant")
         self.assertEqual(result.cumulative_path.name, "bench_batched.csv")
 
     def test_an_existing_model_skips_the_setup_registration(self):

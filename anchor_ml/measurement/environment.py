@@ -1,5 +1,5 @@
 """The network a run talks to: :func:`describe_network` (chain, client, block
-time, finality lag, RPC host without secrets), written into every summary row.
+time, finality lag, RPC host without secrets), written into the run file.
 """
 
 from __future__ import annotations
@@ -7,7 +7,7 @@ from __future__ import annotations
 from typing import Any, Dict, Optional
 from urllib.parse import urlparse
 
-from anchor_ml.core.networks import NetworkProfile
+from anchor_ml.core.networks import FinalityMode, NetworkProfile
 
 
 NETWORK_COLUMNS = [
@@ -115,6 +115,10 @@ def describe_network(
     span = min(max(int(block_sample), 1), latest_n)
     info["avg_block_time_s"] = ""
     info["block_sample"] = 0
+    # A dev node mines a block per transaction: the timestamps between two
+    # headers measure idle time, not a block time.
+    if profile.finality_mode is FinalityMode.INSTANT:
+        span = 0
     if span >= 1:
         try:
             earlier = w3.eth.get_block(latest_n - span)

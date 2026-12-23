@@ -163,15 +163,18 @@ class BenchmarkCsvTests(unittest.TestCase):
         self.assertEqual(hashes[0]["size_kb"], "1")
         self.assertEqual(hashes[0]["gas_used"], "")
 
-    def test_summary_rows_carry_host_and_network(self):
-        rows = read_csv(self.write("r1")["summary"])
+    def test_summary_rows_and_the_run_file(self):
+        paths = self.write("r1")
+        rows = read_csv(paths["summary"])
         self.assertEqual(len(rows), 10)
         self.assertEqual(list(rows[0]), synthetic.SUMMARY_COLUMNS)
         store = next(r for r in rows if r["name"] == "blockchain_store")
         self.assertEqual(store["avg_gas"], "152212.0")
-        self.assertEqual(store["cpu"], "test cpu")
-        self.assertEqual(store["client_version"], "anvil/v1.7.1")
         self.assertEqual(store["run_id"], "r1")
+        [run] = read_csv(paths["run"])
+        self.assertEqual(list(run), synthetic.RUN_COLUMNS)
+        self.assertEqual((run["run_id"], run["cpu"]), ("r1", "test cpu"))
+        self.assertEqual(run["client_version"], "anvil/v1.7.1")
 
     def test_cumulative_file_collects_every_run(self):
         self.write("r1")
@@ -205,8 +208,9 @@ class BenchmarkCommandTests(unittest.TestCase):
             self.assertIn("--- blockchain_store ---", result.stdout)
             self.assertIn("gas=    152212", result.stdout)
             written = sorted(p.name for p in ctx.results.directory.iterdir())
-        self.assertEqual(len(written), 3)
+        self.assertEqual(len(written), 5)
         self.assertIn("bench_benchmark.csv", written)
+        self.assertIn("bench_benchmark_runs.csv", written)
 
     def test_zero_iterations_are_refused(self):
         with tempfile.TemporaryDirectory() as directory:

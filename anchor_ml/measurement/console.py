@@ -12,6 +12,13 @@ from typing import Callable, Optional, Sequence
 
 from anchor_ml.measurement.runner import DRIFT, REPETITION, Runner
 
+
+def _pm(row) -> str:
+    """``mean ± sd`` of a summary row, as rounded in the CSV."""
+    if row["mean"] in (None, ""):
+        return ""
+    return f"{row['mean']} ± {row['sd'] if row['sd'] not in (None, '') else 0}"
+
 CONFIRM = ("y", "yes", "t", "tak")
 
 
@@ -120,15 +127,17 @@ def _report(result, highlight: Sequence[str], out: Callable[[str], None]) -> int
         if row.get("subject") and row.get("scenario") == "hashing":
             label = f"{row['subject'][:24]} {row['param']}"
         if row["level"] == DRIFT:
-            slope = f"{row['mean_pm_sd']} ms per 1,000 stored records" if row["mean_pm_sd"] else row["note"]
+            slope = f"{_pm(row)} ms per 1,000 stored records" if _pm(row) else row["note"]
             out(f"  {label:20} {'drift':18} n={row['n']:<3} {slope}")
         elif row["level"] == REPETITION or row["metric"] in highlight:
             out(f"  {label:20} {row['metric']:18} n={row['n']:<3} "
-                f"{row['mean_pm_sd']:>28}  median {row['median']}  p95 {row['p95']}")
+                f"{_pm(row):>28}  median {row['median']}  p95 {row['p95']}")
     out(f"\nRaw:         {result.raw_path}")
     if result.repetitions_path:
         out(f"Repetitions: {result.repetitions_path}")
     out(f"Summary:     {result.summary_path}")
+    if result.run_path:
+        out(f"Run:         {result.run_path}")
     if result.cumulative_path:
         out(f"Cumulative:  {result.cumulative_path}")
     elif result.incomplete:

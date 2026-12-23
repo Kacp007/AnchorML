@@ -249,6 +249,13 @@ class ResultsNaming:
     def scenario_cumulative(self, scenario: str) -> Path:
         return self._file(f"{scenario}.csv")
 
+    # One row per run: the network, the host and the run's parameters.
+    def scenario_run(self, scenario: str, run_id: str) -> Path:
+        return self._file(f"{scenario}_{run_id}_run.csv")
+
+    def scenario_runs(self, scenario: str) -> Path:
+        return self._file(f"{scenario}_runs.csv")
+
     def tx_matrix_raw(self, run_id: str) -> Path:
         return self.scenario_raw("tx_matrix", run_id)
 
@@ -275,6 +282,12 @@ class ResultsNaming:
 
     def benchmark_cumulative(self) -> Path:
         return self._file("benchmark.csv")
+
+    def benchmark_run(self, run_id: str) -> Path:
+        return self._file(f"benchmark_{run_id}_run.csv")
+
+    def benchmark_runs(self) -> Path:
+        return self._file("benchmark_runs.csv")
 
 
 
